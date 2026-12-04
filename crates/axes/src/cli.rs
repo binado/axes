@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use clap::{Parser, ValueEnum};
+use axes_template::Order;
+use clap::Parser;
 
 /// Parsed `axes` command-line arguments.
 #[derive(Debug, Parser)]
@@ -9,7 +10,7 @@ use clap::{Parser, ValueEnum};
     version,
     styles = crate::style::help(),
     about = "Expand a command template over a TOML or JSON file, and inline lists, into commands",
-    override_usage = "axes [CONFIG] [--json | --check] [-s <STRATEGY>] [-- <TEMPLATE>...]"
+    override_usage = "axes [CONFIG] [--json | --check] [-o <INDICES>] [-- <TEMPLATE>...]"
 )]
 pub struct Cli {
     /// TOML or JSON parameter file for `%{file:...}`, or `-` for standard input.
@@ -17,9 +18,12 @@ pub struct Cli {
     /// A .toml or .json extension names the format; otherwise it is read from the content.
     pub config: Option<PathBuf>,
 
-    /// How to combine two or more varying patterns.
-    #[arg(short = 's', long, value_enum, value_name = "STRATEGY")]
-    pub strategy: Option<Strategy>,
+    /// Index order of the commands, outermost first, e.g. `ji`.
+    ///
+    /// It must name every index of the template, as `i` in `%i{...}`, once.
+    /// By default indices are ordered by first appearance; the last varies fastest.
+    #[arg(short = 'o', long, value_name = "INDICES")]
+    pub order: Option<Order>,
 
     /// Validate the template against the file, printing nothing.
     #[arg(long, short = 'c')]
@@ -32,24 +36,6 @@ pub struct Cli {
     /// Command template. The first `--` ends axes's options.
     #[arg(last = true, value_name = "TEMPLATE")]
     pub template: Vec<String>,
-}
-
-/// How the command line asks to combine varying patterns.
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub enum Strategy {
-    /// Pair patterns by object key or array index.
-    Loop,
-    /// Cross patterns, with the last one varying fastest.
-    Matrix,
-}
-
-impl From<Strategy> for axes_template::Strategy {
-    fn from(strategy: Strategy) -> Self {
-        match strategy {
-            Strategy::Loop => Self::Loop,
-            Strategy::Matrix => Self::Matrix,
-        }
-    }
 }
 
 /// What a parsed invocation asks for, with the flag combinations already resolved.

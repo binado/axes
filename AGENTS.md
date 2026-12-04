@@ -11,7 +11,7 @@ user-facing specification.
 Two crates under `crates/`, each with its own `AGENTS.md`:
 
 ```text
-axes (bin) ──▶ axes-template   Value + Template + Strategy ─▶ Vec<Expansion>
+axes (bin) ──▶ axes-template   Value + Template + Order    ─▶ Vec<Expansion>
 ```
 
 `axes-template` is free of `Command`, argv, processes and clap. Check with
@@ -56,5 +56,5 @@ in each crate's `AGENTS.md`.
 ## Documentation
 
 `README.md` is the user-facing file format and CLI specification;
-`crates/axes-template/README.md` is checked as a doctest. Any placeholder, strategy,
+`crates/axes-template/README.md` is checked as a doctest. Any placeholder, index,
 argv-boundary, or output format change requires a matching README update.
