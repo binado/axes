@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/binado/axes/compare/v0.1.0...v0.2.0) - 2026-12-04
+
+### Added
+
+- [**breaking**] index notation (%i{...}) replaces -s loop|matrix ([#2](https://github.com/binado/axes/pull/2))
+
 ### Changed
 
 - **Breaking:** placeholders take an optional one-letter index, as in `%i{a,b}` and `%j{file:target/*}`. The same index pairs placeholders by captured keys (inline lists by position), and different indices cross, the last varying fastest. Two or more varying placeholders must all have an index. `%%i{` is a literal `%i{`.
