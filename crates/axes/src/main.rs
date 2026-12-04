@@ -24,7 +24,7 @@ fn run(cli: &Cli) -> Result<(), Error> {
     let template = Template::parse(&cli.template).map_err(axes_template::Error::from)?;
     let expansions = Expander::new(&template)
         .source(value.as_ref())
-        .strategy(cli.strategy.map(Into::into))
+        .order(cli.order.as_ref())
         .expand()?;
     let words = expansions.iter().map(|expansion| expansion.words());
 

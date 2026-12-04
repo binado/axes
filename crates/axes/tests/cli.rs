@@ -200,24 +200,76 @@ fn a_later_double_dash_is_a_template_word() {
 }
 
 #[test]
-fn loop_and_matrix_are_selected_with_the_strategy_flag() {
+fn a_shared_index_pairs_and_different_indices_cross() {
     let (_directory, config) = fixture(TARGETS);
-    let words = ["--", "echo", "%{file:target/*}", "%{file:profile/*}"];
 
-    let mut looped = vec![config.as_str(), "-s", "loop"];
-    looped.extend(words);
-    assert_stdout(axes(&looped), "echo wasm32 dev\necho x86_64 release\n");
-
-    let mut crossed = vec![config.as_str(), "-s", "matrix"];
-    crossed.extend(words);
     assert_stdout(
-        axes(&crossed),
+        axes(&[
+            &config,
+            "--",
+            "echo",
+            "%i{file:target/*}",
+            "%i{file:profile/*}",
+        ]),
+        "echo wasm32 dev\necho x86_64 release\n",
+    );
+    assert_stdout(
+        axes(&[
+            &config,
+            "--",
+            "echo",
+            "%i{file:target/*}",
+            "%j{file:profile/*}",
+        ]),
         "echo wasm32 release\necho wasm32 dev\necho x86_64 release\necho x86_64 dev\n",
     );
 }
 
 #[test]
-fn check_is_silent_and_still_requires_a_strategy() {
+fn the_order_flag_names_the_outermost_index_first() {
+    let words = ["--", "echo", "%i{Hi,Hello}", "%j{World,Brazil}"];
+
+    assert_stdout(
+        axes(&words),
+        "echo Hi World\necho Hi Brazil\necho Hello World\necho Hello Brazil\n",
+    );
+    for flag in ["-o", "--order"] {
+        let mut arguments = vec![flag, "ji"];
+        arguments.extend(words);
+        assert_stdout(
+            axes(&arguments),
+            "echo Hi World\necho Hello World\necho Hi Brazil\necho Hello Brazil\n",
+        );
+    }
+    assert_failure(
+        axes(&["-o", "j", "--", "echo", "%i{a,b}", "%j{x,y}"]),
+        1,
+        "the order `j` must name each of the template's indices `ij` once",
+    );
+}
+
+#[test]
+fn an_invalid_order_is_a_usage_error() {
+    for order in ["iI", "ii", ""] {
+        let output = axes(&["-o", order, "--", "echo", "%i{a,b}"]);
+        assert_eq!(output.status.code(), Some(2), "{order:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("--order"),
+            "{order:?}"
+        );
+    }
+}
+
+#[test]
+fn json_output_takes_indices() {
+    assert_stdout(
+        axes(&["--json", "--", "echo", "%i{a,b}", "%i{x,y}"]),
+        "[\"echo\",\"a\",\"x\"]\n[\"echo\",\"b\",\"y\"]\n",
+    );
+}
+
+#[test]
+fn check_is_silent_and_still_requires_indices() {
     let (_directory, config) = fixture(TARGETS);
 
     assert_stdout(axes(&[&config, "--check"]), "");
@@ -225,12 +277,10 @@ fn check_is_silent_and_still_requires_a_strategy() {
         axes(&[
             &config,
             "--check",
-            "-s",
-            "loop",
             "--",
             "echo",
-            "%{file:target/*}",
-            "%{file:profile/*}",
+            "%i{file:target/*}",
+            "%i{file:profile/*}",
         ]),
         "",
     );
@@ -244,7 +294,7 @@ fn check_is_silent_and_still_requires_a_strategy() {
             "%{file:profile/*}",
         ]),
         1,
-        "-s loop",
+        "need an index, as in `%i{...}` and `%j{...}`",
     );
 }
 
@@ -298,7 +348,8 @@ fn conflicting_modes_are_usage_errors() {
 
     for flags in [
         &["--json", "--check"][..],
-        &["-s", "diagonal"],
+        &["-s", "loop"],
+        &["--strategy", "matrix"],
         &["-j", "1"],
         &["--jobs", "2"],
         &["-n"],
@@ -371,15 +422,7 @@ fn inline_lists_and_the_file_combine() {
     let (_directory, config) = fixture("[t]\nlinux = \"l\"\nmac = \"m\"\n");
 
     assert_stdout(
-        axes(&[
-            &config,
-            "-s",
-            "loop",
-            "--",
-            "echo",
-            "%{fast,slow}",
-            "%{file:t/*}",
-        ]),
+        axes(&[&config, "--", "echo", "%i{fast,slow}", "%i{file:t/*}"]),
         "echo fast l\necho slow m\n",
     );
     assert_failure(
@@ -415,10 +458,12 @@ fn json_arguments_pass_through_without_escaping() {
 fn placeholders_that_differ_only_by_a_redundant_escape_share_an_axis() {
     let (_directory, config) = fixture("[a]\nx = \"1\"\ny = \"2\"\n");
 
-    for strategy in [&[][..], &["-s", "loop"], &["-s", "matrix"]] {
-        let mut arguments = vec![config.as_str()];
-        arguments.extend_from_slice(strategy);
-        arguments.extend(["--", "echo", "%{file:a/*}", r"%{file:\a/*}"]);
+    for words in [
+        ["%{file:a/*}", r"%{file:\a/*}"],
+        ["%i{file:a/*}", r"%i{file:\a/*}"],
+    ] {
+        let mut arguments = vec![config.as_str(), "--", "echo"];
+        arguments.extend(words);
         assert_stdout(axes(&arguments), "echo 1 1\necho 2 2\n");
     }
 }

@@ -6,7 +6,7 @@ document; merging and overrides are out of scope. It never runs the commands.
 ## Modules
 
 - **`cli`** — clap and `Mode`; `Cli::mode` resolves the flags. It does not walk
-  paths. Its strategy enum maps onto `axes_template::Strategy`.
+  paths. `-o/--order` is parsed by clap through `axes_template::Order`'s `FromStr`.
 - **`render`** — one line per expansion: `shell` quotes each word with
   `shlex::try_quote` (`Unquotable` for a word containing NUL), and `json` writes the
   words as one JSON array of strings.
@@ -21,13 +21,14 @@ document; merging and overrides are out of scope. It never runs the commands.
 One flat command, no subcommands:
 
 ```text
-axes [CONFIG] [--json | --check] [-s loop|matrix] [-- TEMPLATE...]
+axes [CONFIG] [--json | --check] [-o INDICES] [-- TEMPLATE...]
 ```
 
 `last = true` is the clap boundary. The first `--` ends axes's options; a later `--` is
 an ordinary template word. Placeholders are not parsed by a clap value parser: value
 parsers run per word, before the file is loaded and before the other words exist.
-`-s` is expansion input, not a mode.
+`-o` is expansion input, not a mode: clap checks its letters, and the expander checks
+that it names exactly the template's indices.
 
 All modes load once and expand once, then use `Cli::mode`:
 

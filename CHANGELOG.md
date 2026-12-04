@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** placeholders take an optional one-letter index, as in `%i{a,b}` and `%j{file:target/*}`. The same index pairs placeholders by captured keys (inline lists by position), and different indices cross, the last varying fastest. Two or more varying placeholders must all have an index. `%%i{` is a literal `%i{`.
+
+### Added
+
+- `-o/--order INDICES` sets the order indices are crossed in, outermost first, as in `-o ji`.
+
+### Removed
+
+- **Breaking:** `-s/--strategy loop|matrix`; give the placeholders the same index to pair them, or different indices to cross them.
+
 ## [0.1.0]
 
 ### Added
