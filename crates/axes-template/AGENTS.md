@@ -1,4 +1,4 @@
-# vai-template
+# axes-template
 
 Loading, templates, matching and expansion. A default-on `load` feature (which
 enables `toml`) gates `load_config`; the rest builds without it. Free of `Command`,

@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::Path;
 
+use axes_template::{Error, Expander, Expansion, Template, load_config};
 use tempfile::tempdir;
-use vai_template::{Error, Expander, Expansion, Template, load_config};
 
 fn expand_file(path: &Path, words: &[&str]) -> Vec<Expansion> {
     let value = load_config(path).unwrap();

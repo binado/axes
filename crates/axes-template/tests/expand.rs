@@ -1,6 +1,6 @@
+use axes_template::error::{ExpandError, Found, LookupError, LookupErrorKind};
+use axes_template::{Error, Expander, Strategy, Template};
 use serde_json::json;
-use vai_template::error::{ExpandError, Found, LookupError, LookupErrorKind};
-use vai_template::{Error, Expander, Strategy, Template};
 
 fn argv(
     value: serde_json::Value,

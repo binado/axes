@@ -1,32 +1,31 @@
 # Agent guidelines
 
-vai reads one TOML or JSON document and expands a command template against it:
+axes reads one TOML or JSON document and expands a command template against it:
 `%{file:builds/*/target}` and inline lists like `%{a,b,c}` become one command per
-match. It prints the commands as shell lines, or runs them (`-j`), up to N at
-once. The file is data: nothing in it is executed or interpreted. It
-works with any generator through standard input and process substitution; do not
-add behavior specific to one tool. `README.md` is the user-facing specification.
+match. It prints the commands, as shell lines or as JSON Lines (`--json`); it never
+runs them. The file is data: nothing in it is executed or interpreted. It works with
+any generator through standard input and process substitution, and with any runner
+through its output; do not add behavior specific to one tool. `README.md` is the
+user-facing specification.
 
-Three crates under `crates/`, each with its own `AGENTS.md`. Neither library
-knows the other; only the binary joins them:
+Two crates under `crates/`, each with its own `AGENTS.md`:
 
 ```text
-vai (bin) ──▶ vai-template   Value + Template + Strategy ─▶ Vec<Expansion>
-          └─▶ vai-exec       Vec<Command> + Options + Observer ─▶ Report
+axes (bin) ──▶ axes-template   Value + Template + Strategy ─▶ Vec<Expansion>
 ```
 
-`vai-template` is free of `Command`, argv, processes and clap. `vai-exec` is free
-of templates, `Value`, clap, indicatif and console. Check with
-`cargo tree -p vai-template` and `cargo tree -p vai-exec`. All three share
-`version.workspace` and release together.
+`axes-template` is free of `Command`, argv, processes and clap. Check with
+`cargo tree -p axes-template`. Both share `version.workspace` and release together.
 
 ## Conventions
 
 - Commit messages use conventional commits.
 - Code comments should not enforce invariants. Those should be enforced by the code design.
 - Keep the fields of public types private; public error types are `#[non_exhaustive]`.
-- Execution never goes through a shell. Printing is deliberately shell syntax, quoted
-  with the `shlex::try_*` API only (the plain quoting APIs are deprecated for security).
+- Nothing is executed. Printing is deliberately shell syntax, quoted with the
+  `shlex::try_*` API only (the plain quoting APIs are deprecated for security).
+- `--json` output is JSON Lines, the contract with the `vai` runner: keep it exactly
+  as `README.md` specifies.
 - Do not re-read raw CLI booleans in `main.rs`; resolve flag combinations in `Cli::mode`.
 
 ## Commands
@@ -40,12 +39,12 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 
 # single test / single file
-cargo test -p vai --test cli prints_one_line_per_command
-cargo test -p vai-template --test expand
-cargo test -p vai-template --no-default-features
+cargo test -p axes --test cli prints_one_line_per_command
+cargo test -p axes-template --test expand
+cargo test -p axes-template --no-default-features
 
 # run the CLI without installing
-cargo run -p vai -- params.toml -- echo '%{file:name}'
+cargo run -p axes -- params.toml -- echo '%{file:name}'
 ```
 
 ## Testing
@@ -57,6 +56,5 @@ in each crate's `AGENTS.md`.
 ## Documentation
 
 `README.md` is the user-facing file format and CLI specification;
-`crates/vai-template/README.md` and `crates/vai-exec/README.md` are checked as
-doctests. Any placeholder, strategy, argv-boundary, or execution behavior change
-requires a matching README update.
+`crates/axes-template/README.md` is checked as a doctest. Any placeholder, strategy,
+argv-boundary, or output format change requires a matching README update.

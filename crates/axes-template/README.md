@@ -1,11 +1,11 @@
-# vai-template
+# axes-template
 
 Expand `%{...}` glob placeholders over a JSON value and inline lists into rows of words.
 
 ## Installation
 
 ```sh
-cargo add vai-template
+cargo add axes-template
 ```
 
 Disable the default `load` feature to drop the TOML dependency and `load_config`.
@@ -14,7 +14,7 @@ Disable the default `load` feature to drop the TOML dependency and `load_config`
 
 ```rust
 use serde_json::json;
-use vai_template::{Expander, Strategy, Template};
+use axes_template::{Expander, Strategy, Template};
 
 let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
 let template = Template::parse(["cargo", "%{build,test}", "--target", "%{file:target/*}"])?;
@@ -25,7 +25,7 @@ let rows = Expander::new(&template)
 
 assert_eq!(rows[0].words(), ["cargo", "build", "--target", "wasm32"]);
 assert_eq!(rows[3].words(), ["cargo", "test", "--target", "x86_64"]);
-# Ok::<(), vai_template::Error>(())
+# Ok::<(), axes_template::Error>(())
 ```
 
 ## Features
@@ -38,7 +38,7 @@ assert_eq!(rows[3].words(), ["cargo", "test", "--target", "x86_64"]);
 
 ## Caveats
 
-The crate knows nothing about processes: it returns words, not commands. Pair it with [`vai-exec`](https://github.com/binado/vai/tree/main/crates/vai-exec) or any runner. The placeholder syntax is specified in the [vai README](https://github.com/binado/vai#readme).
+The crate knows nothing about processes: it returns words, not commands. The [`axes`](https://github.com/binado/axes) command line prints them as shell lines or JSON Lines for a runner such as [`vai`](https://github.com/binado/vai). The placeholder syntax is specified in the [axes README](https://github.com/binado/axes#readme).
 
 ## License
 

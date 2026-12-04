@@ -1,24 +1,24 @@
 [package]
-name = "vai"
-description = "Expand glob placeholders over TOML and JSON files into command lines"
+name = "axes"
+description = "Expand glob placeholders over TOML and JSON files, and inline lists, into command lines: zip or cartesian product, printed as shell or JSON Lines argv"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-documentation = "https://docs.rs/vai"
+documentation = "https://docs.rs/axes"
 readme = "../../README.md"
-keywords = ["cli", "configuration", "arguments", "argv", "toml"]
+keywords = ["cli", "glob", "argv", "toml", "json"]
 categories = ["command-line-utilities", "config"]
 exclude = ["AGENTS.md", "CLAUDE.md"]
 
 [dependencies]
-clap = { version = "4.5", features = ["derive", "env"] }
-indicatif = "0.18.6"
+axes-template = { version = "0.1.0", path = "../axes-template" }
+clap = { version = "4.5", features = ["derive"] }
 console = { version = "0.16", default-features = false, features = ["std"] }
-ctrlc = { version = "3.5.3", features = ["termination"] }
 serde_json = "1.0"
-tempfile = "3.20"
+shlex = "2.0"
 thiserror = "2.0"
-vai-template = { version = "0.2.0", path = "../vai-template" }
-vai-exec = { version = "0.2.0", path = "../vai-exec" }
+
+[dev-dependencies]
+tempfile = "3.20"

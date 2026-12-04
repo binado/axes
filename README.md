@@ -1,11 +1,11 @@
-# vai
+# axes
 
-`vai` turns a TOML or JSON file, and inline lists, into commands.
+`axes` expands a command template over a TOML or JSON file, and inline lists, into one command per match. It prints the commands; it does not run them.
 
 ## Installation
 
 ```sh
-cargo install vai
+cargo install axes
 ```
 
 ## Usage
@@ -25,27 +25,49 @@ gnu = "release"
 Print one command per target, or pair each target with the profile of the same name:
 
 ```console
-$ vai params.toml -- cargo build --target '%{file:target/*}'
+$ axes params.toml -- cargo build --target '%{file:target/*}'
 cargo build --target wasm32-unknown-unknown
 cargo build --target x86_64-unknown-linux-gnu
-$ vai params.toml -s loop -- cargo build --target '%{file:target/*}' --profile '%{file:profile/*}'
+$ axes params.toml -s loop -- cargo build --target '%{file:target/*}' --profile '%{file:profile/*}'
 cargo build --target wasm32-unknown-unknown --profile dev
 cargo build --target x86_64-unknown-linux-gnu --profile release
-$ vai params.toml -j 1 -s loop -- cargo build --target '%{file:target/*}' --profile '%{file:profile/*}'
 ```
 
 ```text
-vai [CONFIG] [--json | --check | -n | -j N [--keep-going] [--progress] [--log-dir DIR]] [-s loop|matrix] [-- TEMPLATE...]
+axes [CONFIG] [--json | --check] [-s loop|matrix] [-- TEMPLATE...]
 ```
 
-Run `vai --help` for the options.
+Run `axes --help` for the options. `--check` (`-c`) expands the template against the file and prints nothing, so only errors and the exit status remain.
 
-Use `--json` for machine-readable output. Each inner array starts with the program and contains one string per argument. An empty template produces `[[]]`.
+## JSON Lines output
+
+`--json` prints the commands as [JSON Lines](https://jsonlines.org/). This is the format the [`vai`](https://github.com/binado/vai) runner reads:
+
+- one line per command, in expansion order (the order the shell lines are printed in);
+- each line is a JSON array of strings: the first element is the program, and each other element is one argument;
+- each line ends with `\n`, including the last; the output is UTF-8;
+- there is no outer array, and no other output on stdout;
+- zero commands produce empty output, and an empty template (no program) produces the single line `[]`.
+
+JSON escapes control characters, so a value containing a newline stays on its own line as `\n`, and a NUL byte, which shell lines cannot hold, is written as `\u0000`. No word is quoted for a shell or re-split.
 
 ```console
-$ vai params.toml --json -- cargo build --target '%{file:target/*}'
-[["cargo","build","--target","wasm32-unknown-unknown"],["cargo","build","--target","x86_64-unknown-linux-gnu"]]
+$ axes params.toml --json -- cargo build --target '%{file:target/*}'
+["cargo","build","--target","wasm32-unknown-unknown"]
+["cargo","build","--target","x86_64-unknown-linux-gnu"]
 ```
+
+## Running the commands
+
+`axes` only prints. Pipe its output to a runner:
+
+```sh
+axes params.toml -- cargo build --target '%{file:target/*}' | sh
+axes params.toml --json -- cargo build --target '%{file:target/*}' | vai -j4
+axes params.toml -- cargo build --target '%{file:target/*}' | parallel -j4
+```
+
+`vai` reads JSON Lines and spawns each argv directly, with no shell re-parsing, so it is the recommended runner. `sh` and GNU `parallel` re-parse the shell-quoted lines through a shell.
 
 ## Placeholders
 
@@ -76,7 +98,7 @@ hello = ["World", "Brazil"]
 ```
 
 ```console
-$ vai hello.toml -- echo Hello, '%{file:hello/*}'
+$ axes hello.toml -- echo Hello, '%{file:hello/*}'
 echo 'Hello,' World
 echo 'Hello,' Brazil
 ```
@@ -86,11 +108,11 @@ echo 'Hello,' Brazil
 A placeholder without `file:` is a list of values, read like the inside of a shell brace group. It needs no file:
 
 ```console
-$ vai -- cargo '%{fmt,clippy,test}'
+$ axes -- cargo '%{fmt,clippy,test}'
 cargo fmt
 cargo clippy
 cargo test
-$ vai -- echo '%{fmt,clippy}' '%{fmt,clippy}.log'
+$ axes -- echo '%{fmt,clippy}' '%{fmt,clippy}.log'
 echo fmt fmt.log
 echo clippy clippy.log
 ```
@@ -108,12 +130,9 @@ A list needs two or more values, and `*`, `?` and `[` are errors, since there is
 - One varying axis needs no flag and produces one command per match, in file order. Two or more require `-s loop` or `-s matrix`.
 - `loop` pairs axes by what their wildcard segments matched: the same keys or indices, and for `**` the same levels it spanned. An array and an object keyed `"0"`, `"1"`, … pair by index. `%{file:out/lib-*}` and `%{file:out/bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first `file:` axis sets the row order. Inline lists have no keys, so they pair by position with that order and must have the same length; with only lists, the first list sets the order.
 - `matrix` crosses the axes in template order. The last axis varies fastest, and matches are combined regardless of their captured keys or indices.
-- The first template word is the program. The first `--` ends vai's options; a later `--` is an ordinary template word.
-- Programs are spawned directly, without a shell, in template order. Printed output is shell-quoted, one line per command. `-n` prints the commands `-j` would run. A value that cannot be written as shell syntax, such as one containing a NUL byte, is an error in every mode, and nothing is printed or run.
-- Without `-j`, vai only prints; nothing runs. `--jobs N` (`-j N`) runs up to N commands at once (`-j 1` one at a time, in order) and the output has the same form for every N. Like GNU `parallel`, vai groups output: each command's output is held in unnamed temporary files until it finishes, then written unprefixed, its stdout to stdout and then its stderr to stderr, so the output of different commands never mixes. If a temporary file cannot be created or written, vai warns once and writes that output as it arrives instead, after what was already held, so nothing is lost but commands may mix. Commands appear in the order they finish, which for `-j 1` is the order they run, and nothing is shown for a command while it runs; use `--progress` to watch progress. A line longer than 64 KiB is shown in pieces, one line each. A command's output ends when its stdout and stderr close, so a background process that inherits them keeps the command's slot busy, and its output held, until it exits; redirect its output (`server >/dev/null 2>&1 &`) to avoid that. Standard input is closed. Nothing is written to disk unless you pass `--log-dir DIR` or set `$VAI_LOG_DIR`: then each command's raw output also goes to its own file under `<DIR>/<UTC time>/`, numbered in command order and starting with the command line, and vai prints `logs: <DIR>/<UTC time>/`. `$VAI_LOG_DIR` is ignored without `--jobs`; passing `--log-dir` there is a usage error. After a failure, counted from the moment the failed command exits, no new command starts and running ones finish; vai then prints one `✗ <command> (<status>)` line per failed command to stderr. "First failure" means the first to finish, and with `--keep-going` vai exits with its status. On unix each command runs in its own process group. Ctrl-C, SIGTERM or SIGHUP stops new commands, sends SIGTERM to every running command's process group (so grandchildren are reached too), waits up to 5 seconds, then sends SIGKILL to what is left, and vai exits with status 130; the output the commands produced is written as each one ends. A second signal sends SIGKILL at once and exits after writing the held output, or after one second if that takes longer; a third exits at once. A command in its own process group that opens `/dev/tty` is stopped by SIGTTIN; `--jobs` already closes standard input and pipes the output, so this is rare.
-- `--progress` (with `--jobs`) replaces the commands' output with a spinner per running command, which becomes ✓ or ✗ with its elapsed time; without a terminal one plain line is printed per finished command. Output is not shown: it goes to the logs when `--log-dir` or `$VAI_LOG_DIR` is set, and vai then repeats the last lines of each failed log. Without a log directory the output is discarded, vai warns about it on stderr before starting, and after a failure it suggests rerunning with `--log-dir`.
-- `-n` prints the same lines with or without `--jobs`.
-- Errors, warnings, failure lines, and `--help` are colored when the stream is a terminal. Set `NO_COLOR` (or `CLICOLOR=0`) to turn the colors off; output that is piped or redirected is never colored.
+- The first template word is the program. The first `--` ends axes's options; a later `--` is an ordinary template word.
+- Nothing is run. Printed output is shell-quoted, one line per command, in expansion order; an empty template prints one blank line. A value that cannot be written as shell syntax, such as one containing a NUL byte, is an error when printing shell lines, and nothing is printed; `--json` writes it escaped. Every line is rendered before any is written, so an error leaves stdout empty.
+- Errors and `--help` are colored when the stream is a terminal. Set `NO_COLOR` (or `CLICOLOR=0`) to turn the colors off; output that is piped or redirected is never colored.
 - The file is optional; a `file:` placeholder without one is an error. `-` reads standard input. A `.toml` or `.json` extension names the format, and any other extension is an error. Standard input and paths without an extension, such as `<(generator)`, are read by content: a document starting with `{` is JSON, one starting with `[` is JSON if it parses as JSON and TOML otherwise, and anything else is TOML.
 
 ## Caveats
@@ -122,13 +141,13 @@ A list needs two or more values, and `*`, `?` and `[` are errors, since there is
 - Paths that do not match are skipped. `%{file:items/*/name}` gives no command for an item without `name`, and a pattern fails only when it matches nothing. Null or a container at the end of a match is an error.
 - A key that contains `/` (or `\` on Windows) cannot be told apart from two keys, so a match whose path goes through one is an error. Such keys elsewhere in the file are fine.
 - `matrix` fails when the number of commands does not fit in a `usize` or in memory, instead of wrapping or yielding none.
-- Patterns hundreds of kilobytes long can be too large for the glob matcher to compile; vai then stops with an error instead of matching.
+- Patterns hundreds of kilobytes long can be too large for the glob matcher to compile; axes then stops with an error instead of matching.
 - Quoting is the caller's job. `*`, `?`, `[`, and `{a,b}` also mean something to the invoking shell, so single-quote a placeholder that contains them. Under zsh an unquoted `%{file:target/*}` stops with `no matches found`. Unquoted, bash and zsh turn `%{a,b}` into the two words `%a` and `%b`.
 - Printed output contains every selected value. Keep secrets out of it.
 
-## Libraries
+## Library
 
-The placeholder expansion and the command runner are published separately: [`vai-template`](crates/vai-template) and [`vai-exec`](crates/vai-exec). This crate is the command line that joins them.
+The placeholder expansion is published separately as [`axes-template`](crates/axes-template). This crate is the command line over it.
 
 ## License
 

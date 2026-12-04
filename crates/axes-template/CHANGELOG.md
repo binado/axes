@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0]
+
 ### Added
 
-- First release, split out of `vai` ([#53](https://github.com/binado/vai/pull/53)). Loads a TOML or JSON document with `load_config` (behind the default `load` feature), parses `%{...}` placeholders into a `Template`, and expands it with `Expander` and a `Strategy` into rows of words ([#54](https://github.com/binado/vai/pull/54))
+- First release of `axes-template`, renamed from `vai-template` 0.2.0 of [`vai`](https://github.com/binado/vai). Loads a TOML or JSON document with `load_config` (behind the default `load` feature), parses `%{...}` placeholders into a `Template`, and expands it with `Expander` and a `Strategy` into rows of words.

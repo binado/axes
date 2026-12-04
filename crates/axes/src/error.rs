@@ -1,19 +1,16 @@
 use thiserror::Error;
 
-use crate::job::MissingCommand;
+use crate::render::Unquotable;
 
-/// Anything that stops `vai` from finishing its work.
+/// Anything that stops `axes` from finishing its work.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum Error {
     /// Loading, parsing, lookup or expansion failed.
     #[error(transparent)]
-    Template(#[from] vai_template::Error),
+    Template(#[from] axes_template::Error),
 
-    /// A command could not be run, or shown as shell syntax.
+    /// A command could not be shown as shell syntax.
     #[error(transparent)]
-    Exec(#[from] vai_exec::Error),
-
-    /// An expansion has no program.
-    #[error(transparent)]
-    MissingCommand(#[from] MissingCommand),
+    Unquotable(#[from] Unquotable),
 }

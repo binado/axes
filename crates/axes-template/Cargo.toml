@@ -1,14 +1,14 @@
 [package]
-name = "vai-template"
-description = "Expand %{...} glob placeholders over a JSON value and inline lists into rows of words"
+name = "axes-template"
+description = "Expand %{...} glob placeholders over a TOML or JSON value, and inline lists, into rows of words, zipped or as a cartesian product"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-documentation = "https://docs.rs/vai-template"
+documentation = "https://docs.rs/axes-template"
 readme = "README.md"
-keywords = ["template", "glob", "toml", "json", "expansion"]
+keywords = ["template", "glob", "cartesian-product", "toml", "json"]
 categories = ["template-engine", "config"]
 exclude = ["AGENTS.md", "CLAUDE.md"]
 

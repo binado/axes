@@ -6,7 +6,7 @@ release_always = false
 dependencies_update = false
 
 [[package]]
-name = "vai"
+name = "axes"
 changelog_path = "CHANGELOG.md"
 git_tag_enable = true
 git_tag_name = "v{{ version }}"
@@ -14,17 +14,9 @@ git_release_enable = true
 git_release_name = "v{{ version }}"
 
 [[package]]
-name = "vai-template"
-changelog_path = "crates/vai-template/CHANGELOG.md"
+name = "axes-template"
+changelog_path = "crates/axes-template/CHANGELOG.md"
 git_tag_enable = true
-git_tag_name = "vai-template-v{{ version }}"
+git_tag_name = "axes-template-v{{ version }}"
 git_release_enable = true
-git_release_name = "vai-template v{{ version }}"
-
-[[package]]
-name = "vai-exec"
-changelog_path = "crates/vai-exec/CHANGELOG.md"
-git_tag_enable = true
-git_tag_name = "vai-exec-v{{ version }}"
-git_release_enable = true
-git_release_name = "vai-exec v{{ version }}"
+git_release_name = "axes-template v{{ version }}"

@@ -1,4 +1,4 @@
-//! Colors for the messages vai writes to standard error.
+//! Colors for the messages axes writes to standard error.
 //!
 //! Every style is built with `for_stderr`, so `console` drops the escape codes
 //! when stderr is not a terminal, when `NO_COLOR` is set, or when `CLICOLOR=0`.
@@ -9,31 +9,6 @@ use console::Style;
 /// Prints `error: <message>`, with a red label.
 pub fn error(message: impl std::fmt::Display) {
     labelled(Style::new().red().bold(), "error", message);
-}
-
-/// Prints `warning: <message>`, with a yellow label.
-pub fn warning(message: impl std::fmt::Display) {
-    labelled(Style::new().yellow().bold(), "warning", message);
-}
-
-/// Prints `<message>` dimmed, for a hint that follows a failure.
-pub fn hint(message: impl std::fmt::Display) {
-    eprintln!("{}", dim().apply_to(message));
-}
-
-/// The style of a failure mark and of the text beside it.
-pub fn failure() -> Style {
-    Style::new().red().for_stderr()
-}
-
-/// The style of a success mark.
-pub fn success() -> Style {
-    Style::new().green().for_stderr()
-}
-
-/// The style of secondary text.
-pub fn dim() -> Style {
-    Style::new().dim().for_stderr()
 }
 
 /// The colors of `--help` and of usage errors. clap applies its own color
