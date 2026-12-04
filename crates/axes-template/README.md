@@ -14,14 +14,11 @@ Disable the default `load` feature to drop the TOML dependency and `load_config`
 
 ```rust
 use serde_json::json;
-use axes_template::{Expander, Strategy, Template};
+use axes_template::{Expander, Template};
 
 let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
-let template = Template::parse(["cargo", "%{build,test}", "--target", "%{file:target/*}"])?;
-let rows = Expander::new(&template)
-    .source(&value)
-    .strategy(Strategy::Matrix)
-    .expand()?;
+let template = Template::parse(["cargo", "%i{build,test}", "--target", "%j{file:target/*}"])?;
+let rows = Expander::new(&template).source(&value).expand()?;
 
 assert_eq!(rows[0].words(), ["cargo", "build", "--target", "wasm32"]);
 assert_eq!(rows[3].words(), ["cargo", "test", "--target", "x86_64"]);
@@ -33,7 +30,7 @@ assert_eq!(rows[3].words(), ["cargo", "test", "--target", "x86_64"]);
 - `%{file:pattern}` selects scalars from a document with a glob, in file order
 - `%{a,b}` is an inline list, with nested brace groups
 - `|key` renders the captured key or index instead of the value
-- `loop` pairs varying placeholders by captured keys (inline lists by position), `matrix` crosses them
+- an index, as in `%i{...}`, labels a placeholder: the same index pairs placeholders by captured keys (inline lists by position), different indices cross, in first-appearance order or an `Order` such as `ji`
 - `load_config` reads TOML or JSON into one ordered `serde_json::Value`
 
 ## Caveats

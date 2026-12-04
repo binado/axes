@@ -9,15 +9,18 @@ argv, processes and clap.
 - **`pattern`** — `Pattern::parse`: splits on `/`, validates each segment and the
   whole pattern with `globset`, and records which segments capture. Free of `Value`,
   the filesystem and clap; keeps `globset` types out of its public API.
-- **`template`** — finding `%{...}` in words, resolving each body to a `file:`
-  pattern or an inline list, and interning equal ones into slots. Free of `Value`,
-  the filesystem and clap.
+- **`template`** — finding `%{...}` and `%i{...}` in words, resolving each body to a
+  `file:` pattern or an inline list, and interning equal ones (same index, same
+  values) into slots. Free of `Value`, the filesystem and clap.
 - **`list`** (private) — `expand_braces` for inline list bodies.
 - **`lookup`** — every slot's `Pattern` against one `Value` in a single pre-order
   walk, returning matches with their captures. `Matcher` holds the patterns with one
   `GlobSet`, so each path is tested once. It does not decide how axes combine.
+- **`index`** — `Index` (one letter `a`-`z`) and `Order` (distinct indices, parsed
+  with `FromStr`, so clap can read it).
 - **`expand`** — `Expander` (a builder over a `Template` with an optional `source` and
-  `strategy`), slots, `Strategy`, and `Vec<Expansion>`.
+  `order`), slots, pairing within an index, crossing between indices, and
+  `Vec<Expansion>`.
 - **`expansion`** — `Expansion`: the expanded `words()`.
 - **`load`** — the optional TOML or JSON file into one ordered `serde_json::Value`.
 
@@ -26,7 +29,7 @@ argv, processes and clap.
 ```text
 text ──▶ Value                          load_config
 words ─▶ Template                       Template::parse
-Template + Option<Value> + Option<Strategy> ─▶ Vec<Expansion> Expander::expand
+Template + Option<Value> + Option<Order> ─▶ Vec<Expansion> Expander::expand
 ```
 
 | Stage | Conversion | Error |
@@ -34,7 +37,7 @@ Template + Option<Value> + Option<Strategy> ─▶ Vec<Expansion> Expander::expa
 | Syntax | text → `Value` (`load_config`) | `ParseConfig` |
 | Template | words → `Template` (`Template::parse`; a body goes through `Pattern::parse`) | `TemplateError` |
 | Lookup | the template's patterns against one `Value` (`find_all`) | `LookupError` |
-| Combine | slots and `Strategy` → `Vec<Expansion>` (`Expander::expand`) | `ExpandError` |
+| Combine | slots and `Order` → `Vec<Expansion>` (`Expander::expand`) | `ExpandError` |
 
 Loading can also fail with `Read` and `UnsupportedConfigFormat`. Lookup errors carry
 the pattern and a lazily formatted `Location` (`builds/gnu/target`, `builds/0/target`);
@@ -55,10 +58,11 @@ Object keys are visited in file order, so the crate enables `preserve_order` on
 ## Template syntax
 
 A template word is one argument on every command. Expansion changes how many commands
-exist, never how many arguments a command has. A placeholder opens at `%{` and closes
-at the matching `}`: the scan counts braces so alternation nests, skips `\x`, and
-skips `[...]` classes. `%%{` is a literal `%{`. A lone `{`, `}` or `%` outside a
-placeholder is literal, and backslash is not special there. Parsing does not look at
+exist, never how many arguments a command has. A placeholder opens at `%{`, or at `%`
+with one index letter `a`-`z` and `{` (`opener`), and closes at the matching `}`: the
+scan counts braces so alternation nests, skips `\x`, and skips `[...]` classes. `%%`
+before an opener makes it literal (`%%{`, `%%i{`); `%I{` and `%1{` are plain text. A
+lone `{`, `}` or `%` outside a placeholder is literal, and backslash is not special there. Parsing does not look at
 the document. Parse errors carry the argument index and byte offset; an unclosed
 placeholder reports the opener, and a bad pattern reports the offset inside the body
 shifted to the word.
@@ -78,8 +82,10 @@ match's value; `|key` renders the one key or index captured by its pattern. Any 
 modifier is `UnknownModifier`. A `|key` pattern must have exactly one non-literal
 segment and no `**`, checked at parse time (`KeyPatternWithoutWildcard`,
 `KeyPatternWithManyWildcards`, `KeyPatternWithGlobStar`). `\|` is a literal `|`.
-Equal placeholders share one slot whatever their selectors: the same pattern, or the
-same ordered list. A slot keeps its first spelling, `file:` included, for messages.
+Equal placeholders share one slot whatever their selectors: the same index and the
+same pattern, or the same index and the same ordered list. A slot keeps its first
+spelling, `file:` included, for messages: lookup errors show the bare body, expand
+errors the whole placeholder with its index (`%i{file:a/*}`).
 
 ## Patterns
 
@@ -114,19 +120,22 @@ patterns are interned into one slot. Equality compares the globs' regexes, not s
 text: `a` and `\a` are equal, `{x,y}` and `{y,x}` are not. So the same pattern used
 twice is one axis; two different patterns are two axes even when their keys coincide.
 
-## Strategies
+## Indices
 
-Zero or one varying axis needs no strategy: one axis produces one command per match,
-and loop and matrix agree. Passing a strategy then does not change the result. Two or
-more varying axes require `Strategy`, or it is `StrategyRequired`:
+The order is checked first, whatever varies: an `Order` must name exactly the
+template's indices (`Template::indices`, first appearance, constants included), or it
+is `OrderMismatch`. Zero or one varying axis then needs no index: one axis produces one
+command per match. With two or more, every varying axis needs an index, or it is
+`IndexRequired`, listing the unlabelled ones; constants never need one.
 
-- `Loop` pairs axes whose capture lists are equal, with row order from the first
-  `file:` axis. List axes have no captures and pair by position, so a length
-  difference is a `LoopMismatch`, as is any other difference. With only list axes the
-  first sets the order.
-- `Matrix` crosses the value lists in template order, last axis varying fastest, and
-  ignores captures. The product of the axis lengths is checked, and reserving the rows
-  can fail; both are `MatrixTooLarge`.
+- Axes with the same index are paired (`pair`): capture lists must be equal, with row
+  order from the index's first `file:` axis. List axes have no captures and pair by
+  position, so a length difference is an `IndexMismatch`, as is any other difference.
+  With only list axes the first sets the order.
+- Indices are crossed (`cross`) in the order given, or first appearance, the last
+  varying fastest; captures are ignored between indices. An index that labels only
+  constants adds no factor. The product of the indices' row counts is checked, and
+  reserving the rows can fail; both are `TooLarge`.
 
 ## Testing
 

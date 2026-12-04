@@ -11,6 +11,7 @@ pub mod error;
 pub mod expand;
 /// One expanded template.
 pub mod expansion;
+pub mod index;
 mod list;
 /// Configuration loading.
 #[cfg(feature = "load")]
@@ -22,8 +23,9 @@ pub mod pattern;
 pub mod template;
 
 pub use error::Error;
-pub use expand::{Expander, Strategy};
+pub use expand::Expander;
 pub use expansion::Expansion;
+pub use index::{Index, Order};
 #[cfg(feature = "load")]
 pub use load::load_config;
 pub use template::Template;

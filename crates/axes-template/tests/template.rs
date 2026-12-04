@@ -1,6 +1,6 @@
-use axes_template::Template;
-use axes_template::error::{TemplateError, TemplateErrorKind};
+use axes_template::error::{OrderError, TemplateError, TemplateErrorKind};
 use axes_template::pattern::PatternErrorKind;
+use axes_template::{Expander, Index, Order, Template};
 
 fn parse_error(words: &[&str]) -> (usize, usize, TemplateErrorKind) {
     let TemplateError {
@@ -221,4 +221,74 @@ fn an_inline_list_rejects_wildcards_single_values_and_keys() {
         assert_eq!(parse_error(&[word]), (0, offset, kind), "{word}");
     }
     assert!(Template::parse([r"%{\*,\[}", "%{a,}", "%{,}"]).is_ok());
+}
+
+fn words(template: &[&str]) -> Vec<Vec<String>> {
+    let template = Template::parse(template).unwrap();
+    Expander::new(&template)
+        .expand()
+        .unwrap()
+        .iter()
+        .map(|row| row.words().to_vec())
+        .collect()
+}
+
+#[test]
+fn a_lowercase_letter_after_the_percent_is_an_index() {
+    assert_eq!(
+        words(&["%i{a,b}", "%z{x,y}"]),
+        [["a", "x"], ["a", "y"], ["b", "x"], ["b", "y"]]
+    );
+}
+
+#[test]
+fn escaped_and_uppercase_or_digit_openers_are_literal() {
+    assert_eq!(
+        words(&["%%i{a,b}", "%%{x}", "%I{a,b}", "%1{a,b}", "%%%i{a}"]),
+        [["%i{a,b}", "%{x}", "%I{a,b}", "%1{a,b}", "%%i{a}"]]
+    );
+}
+
+#[test]
+fn errors_in_an_indexed_placeholder_keep_their_offsets() {
+    assert_eq!(
+        parse_error(&["pre%i{abc"]),
+        (0, 3, TemplateErrorKind::UnclosedPlaceholder)
+    );
+    assert_eq!(
+        parse_error(&["%%i{x} %j{file:b//c}"]),
+        pattern(0, 17, PatternErrorKind::EmptySegment)
+    );
+    assert_eq!(
+        parse_error(&["%i{a}"]),
+        (0, 3, TemplateErrorKind::ListSingleValue)
+    );
+}
+
+#[test]
+fn an_order_is_distinct_lowercase_letters() {
+    let order: Order = "ji".parse().unwrap();
+    let letters: Vec<char> = order
+        .indices()
+        .iter()
+        .map(|index| index.as_char())
+        .collect();
+    assert_eq!(letters, ['j', 'i']);
+    assert_eq!(order.to_string(), "ji");
+
+    assert_eq!("".parse::<Order>(), Err(OrderError::Empty));
+    assert_eq!("iI".parse::<Order>(), Err(OrderError::NotAnIndex('I')));
+    assert_eq!("i1".parse::<Order>(), Err(OrderError::NotAnIndex('1')));
+    assert_eq!(
+        "iji".parse::<Order>(),
+        Err(OrderError::Repeated(Index::try_from('i').unwrap()))
+    );
+    assert_eq!(
+        "ii".parse::<Order>().unwrap_err().to_string(),
+        "index `i` is given more than once"
+    );
+    assert_eq!(
+        Index::try_from('I').unwrap_err().to_string(),
+        "`I` is not an index: an index is one letter from `a` to `z`"
+    );
 }

@@ -5,6 +5,7 @@
 use std::fmt;
 
 use crate::error::{TemplateError, TemplateErrorKind};
+use crate::index::Index;
 use crate::list::expand_braces;
 use crate::pattern::{Pattern, Segment};
 
@@ -21,11 +22,20 @@ pub struct Template {
     placeholders: Vec<Placeholder>,
 }
 
-/// What a slot selects, and its text as first written, for messages.
+/// What a slot selects under which index, and its body as first written, for
+/// messages.
 #[derive(Clone, Debug)]
 pub(crate) struct Placeholder {
+    pub(crate) index: Option<Index>,
     pub(crate) values: Values,
     written: String,
+}
+
+impl Placeholder {
+    /// The body as first written, without the index or the modifier.
+    pub(crate) fn written(&self) -> &str {
+        &self.written
+    }
 }
 
 /// Where a slot's values come from. Two placeholders share a slot when these
@@ -40,15 +50,20 @@ pub(crate) enum Values {
 
 impl PartialEq for Placeholder {
     fn eq(&self, other: &Self) -> bool {
-        self.values == other.values
+        (self.index, &self.values) == (other.index, &other.values)
     }
 }
 
 impl Eq for Placeholder {}
 
+/// The whole placeholder, index included, as in `%i{a,b}`.
 impl fmt::Display for Placeholder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.written)
+        f.write_str("%")?;
+        if let Some(index) = self.index {
+            write!(f, "{index}")?;
+        }
+        write!(f, "{{{}}}", self.written)
     }
 }
 
@@ -91,8 +106,13 @@ impl Template {
     /// `%{file:pattern|key}` selects the key or index matched by the pattern's
     /// single non-literal segment, which cannot be `**`; `\|` is a literal `|`.
     /// Any other `name:` prefix is an error, and `\:` is a literal `:`. See [`Pattern`] for
-    /// the pattern language. `%%{` is a literal `%{`. Every other character
-    /// outside a placeholder, braces included, is literal.
+    /// the pattern language.
+    ///
+    /// A placeholder may carry an [`Index`], one letter from `a` to `z` after
+    /// the `%`, as in `%i{a,b}`. Placeholders are equal, and share one slot,
+    /// when both their index and their values are equal. `%%{` is a literal
+    /// `%{` and `%%i{` a literal `%i{`. Every other character outside a
+    /// placeholder, braces included, is literal.
     ///
     /// # Errors
     ///
@@ -122,6 +142,29 @@ impl Template {
     pub(crate) fn placeholders(&self) -> &[Placeholder] {
         &self.placeholders
     }
+
+    /// The distinct indices, in order of first appearance.
+    pub(crate) fn indices(&self) -> Vec<Index> {
+        let mut indices = Vec::new();
+        for index in self.placeholders.iter().filter_map(|known| known.index) {
+            if !indices.contains(&index) {
+                indices.push(index);
+            }
+        }
+        indices
+    }
+}
+
+/// The index and byte length of the placeholder opener at the start of
+/// `text`: `%{`, or `%` with one letter from `a` to `z` and `{`.
+fn opener(text: &str) -> Option<(Option<Index>, usize)> {
+    let rest = text.strip_prefix('%')?;
+    if rest.starts_with('{') {
+        return Some((None, 2));
+    }
+    let mut chars = rest.chars();
+    let index = Index::try_from(chars.next()?).ok()?;
+    chars.as_str().starts_with('{').then_some((Some(index), 3))
 }
 
 fn parse_word(
@@ -134,11 +177,13 @@ fn parse_word(
     let mut index = 0;
     while index < word.len() {
         let rest = &word[index..];
-        if rest.starts_with("%%{") {
-            literal.push_str("%{");
-            index += 3;
-        } else if rest.starts_with("%{") {
-            let body_start = index + 2;
+        if let Some(escaped) = rest.strip_prefix('%')
+            && let Some((_, len)) = opener(escaped)
+        {
+            literal.push_str(&escaped[..len]);
+            index += 1 + len;
+        } else if let Some((label, len)) = opener(rest) {
+            let body_start = index + len;
             let Some(body_len) = body_length(&word[body_start..]) else {
                 return Err(TemplateError {
                     argument,
@@ -168,6 +213,7 @@ fn parse_word(
             let values =
                 parse_values(head, selector).map_err(|(offset, kind)| fail(offset, kind))?;
             let placeholder = Placeholder {
+                index: label,
                 values,
                 written: head.to_owned(),
             };

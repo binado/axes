@@ -1,16 +1,16 @@
 use axes_template::error::{ExpandError, Found, LookupError, LookupErrorKind};
-use axes_template::{Error, Expander, Strategy, Template};
+use axes_template::{Error, Expander, Index, Order, Template};
 use serde_json::json;
 
 fn argv(
     value: serde_json::Value,
     words: &[&str],
-    strategy: Option<Strategy>,
+    order: Option<&Order>,
 ) -> Result<Vec<Vec<String>>, Error> {
     let template = Template::parse(words).unwrap();
     Expander::new(&template)
         .source(&value)
-        .strategy(strategy)
+        .order(order)
         .expand()
         .map(|commands| {
             commands
@@ -24,18 +24,18 @@ fn commands(value: serde_json::Value, words: &[&str]) -> Vec<Vec<String>> {
     argv(value, words, None).unwrap()
 }
 
+fn index(letter: char) -> Index {
+    Index::try_from(letter).unwrap()
+}
+
 fn lines(rows: &[&[&str]]) -> Vec<Vec<String>> {
     rows.iter()
         .map(|row| row.iter().map(|word| (*word).to_owned()).collect())
         .collect()
 }
 
-fn expand_error(
-    value: serde_json::Value,
-    words: &[&str],
-    strategy: Option<Strategy>,
-) -> ExpandError {
-    match argv(value, words, strategy) {
+fn expand_error(value: serde_json::Value, words: &[&str], order: Option<&Order>) -> ExpandError {
+    match argv(value, words, order) {
         Err(Error::Expand(error)) => error,
         Err(error) => panic!("expected an expand error, got {error}"),
         Ok(commands) => panic!("expected an expand error, got {commands:?}"),
@@ -89,19 +89,14 @@ fn a_single_match_is_repeated_across_the_varying_axis() {
     assert_eq!(
         argv(
             value.clone(),
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Loop)
+            &["%i{file:target/*}", "%i{file:profile/*}"],
+            None
         )
         .unwrap(),
         expected
     );
     assert_eq!(
-        argv(
-            value,
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Matrix)
-        )
-        .unwrap(),
+        argv(value, &["%i{file:target/*}", "%j{file:profile/*}"], None).unwrap(),
         expected
     );
 }
@@ -118,7 +113,7 @@ fn two_single_matches_are_constants() {
 }
 
 #[test]
-fn one_axis_follows_file_order_and_strategies_agree() {
+fn one_axis_follows_file_order_with_or_without_an_index() {
     let value = json!({"target": {"zz": "wasm", "aa": "gnu"}});
     let words = &["cargo", "build", "--target", "%{file:target/*}"];
     let expected = lines(&[
@@ -128,11 +123,7 @@ fn one_axis_follows_file_order_and_strategies_agree() {
 
     assert_eq!(commands(value.clone(), words), expected);
     assert_eq!(
-        argv(value.clone(), words, Some(Strategy::Loop)).unwrap(),
-        expected
-    );
-    assert_eq!(
-        argv(value, words, Some(Strategy::Matrix)).unwrap(),
+        commands(value, &["cargo", "build", "--target", "%i{file:target/*}"]),
         expected
     );
 }
@@ -147,12 +138,7 @@ fn the_same_path_twice_is_one_axis() {
         expected
     );
     assert_eq!(
-        argv(
-            value,
-            &["%{file:target/*}", "%{file:target/*}"],
-            Some(Strategy::Matrix)
-        )
-        .unwrap(),
+        argv(value, &["%i{file:target/*}", "%i{file:target/*}"], None).unwrap(),
         expected
     );
 }
@@ -215,25 +201,20 @@ fn arrays_expand_by_index() {
 }
 
 #[test]
-fn loop_pairs_objects_by_key_in_first_axis_order() {
+fn a_shared_index_pairs_objects_by_key_in_first_axis_order() {
     let value = json!({
         "target": {"zz": "wasm", "aa": "gnu"},
         "profile": {"aa": "release", "zz": "dev"}
     });
 
     assert_eq!(
-        argv(
-            value,
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Loop)
-        )
-        .unwrap(),
+        argv(value, &["%i{file:target/*}", "%i{file:profile/*}"], None).unwrap(),
         lines(&[&["wasm", "dev"], &["gnu", "release"]])
     );
 }
 
 #[test]
-fn loop_pairs_nested_fields_of_one_object_by_key() {
+fn a_shared_index_pairs_nested_fields_of_one_object_by_key() {
     let value = json!({
         "builds": {
             "zz": {"target": "wasm", "profile": "dev"},
@@ -244,8 +225,8 @@ fn loop_pairs_nested_fields_of_one_object_by_key() {
     assert_eq!(
         argv(
             value,
-            &["%{file:builds/*/target}", "%{file:builds/*/profile}"],
-            Some(Strategy::Loop)
+            &["%i{file:builds/*/target}", "%i{file:builds/*/profile}"],
+            None
         )
         .unwrap(),
         lines(&[&["wasm", "dev"], &["gnu", "release"]])
@@ -253,12 +234,12 @@ fn loop_pairs_nested_fields_of_one_object_by_key() {
 }
 
 #[test]
-fn loop_pairs_arrays_by_index() {
+fn a_shared_index_pairs_arrays_by_index() {
     assert_eq!(
         argv(
             json!({"target": ["a", "b"], "profile": ["b", "a"]}),
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Loop)
+            &["%i{file:target/*}", "%i{file:profile/*}"],
+            None
         )
         .unwrap(),
         lines(&[&["a", "b"], &["b", "a"]])
@@ -266,7 +247,7 @@ fn loop_pairs_arrays_by_index() {
 }
 
 #[test]
-fn matrix_crosses_in_template_order_with_the_last_axis_fastest() {
+fn different_indices_cross_in_template_order_with_the_last_fastest() {
     assert_eq!(
         argv(
             json!({
@@ -274,8 +255,8 @@ fn matrix_crosses_in_template_order_with_the_last_axis_fastest() {
                 "b": ["b1", "b2"],
                 "c": ["c1", "c2"]
             }),
-            &["%{file:a/*}", "%{file:b/*}", "%{file:c/*}"],
-            Some(Strategy::Matrix)
+            &["%i{file:a/*}", "%j{file:b/*}", "%k{file:c/*}"],
+            None
         )
         .unwrap(),
         lines(&[
@@ -292,15 +273,15 @@ fn matrix_crosses_in_template_order_with_the_last_axis_fastest() {
 }
 
 #[test]
-fn matrix_ignores_keys_and_can_mix_objects_with_arrays() {
+fn different_indices_ignore_keys_and_can_mix_objects_with_arrays() {
     assert_eq!(
         argv(
             json!({
                 "target": {"zz": "wasm", "aa": "gnu"},
                 "profile": ["dev", "release"]
             }),
-            &["%{file:target/*}-%{file:profile/*}"],
-            Some(Strategy::Matrix)
+            &["%i{file:target/*}-%j{file:profile/*}"],
+            None
         )
         .unwrap(),
         lines(&[
@@ -325,7 +306,7 @@ fn many(count: usize) -> serde_json::Value {
 }
 
 #[test]
-fn two_varying_axes_require_a_strategy() {
+fn two_varying_axes_require_an_index() {
     let value = json!({
         "target": {"zz": "wasm", "aa": "gnu"},
         "profile": {"zz": "dev", "aa": "release"}
@@ -333,27 +314,65 @@ fn two_varying_axes_require_a_strategy() {
 
     assert_eq!(
         expand_error(value, &["%{file:target/*}", "%{file:profile/*}"], None),
-        ExpandError::StrategyRequired {
-            patterns: vec!["file:target/*".to_owned(), "file:profile/*".to_owned()],
+        ExpandError::IndexRequired {
+            placeholders: vec![
+                "%{file:target/*}".to_owned(),
+                "%{file:profile/*}".to_owned()
+            ],
         }
     );
 }
 
 #[test]
-fn loop_rejects_axes_that_capture_different_keys() {
+fn every_varying_axis_needs_an_index_once_two_vary() {
+    let value = json!({
+        "target": {"zz": "wasm", "aa": "gnu"},
+        "profile": {"zz": "dev", "aa": "release"},
+        "only": {"x": "constant"}
+    });
+    let error = expand_error(
+        value,
+        &["%i{file:target/*}", "%{file:profile/*}", "%{file:only/*}"],
+        None,
+    );
+    assert_eq!(
+        error,
+        ExpandError::IndexRequired {
+            placeholders: vec!["%{file:profile/*}".to_owned()],
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "two or more varying placeholders need an index, as in `%i{...}` and `%j{...}`: `%{file:profile/*}`"
+    );
+}
+
+#[test]
+fn an_unlabelled_list_beside_the_same_list_with_an_index_is_two_axes() {
+    assert_eq!(
+        without_file(&["%{a,b}", "%i{a,b}"], None)
+            .unwrap_err()
+            .to_string(),
+        "two or more varying placeholders need an index, as in `%i{...}` and `%j{...}`: `%{a,b}`"
+    );
+}
+
+#[test]
+fn a_shared_index_rejects_axes_that_capture_different_keys() {
     let mismatched = json!({
         "target": {"zz": "wasm", "aa": "gnu"},
         "profile": {"zz": "dev", "bb": "release"}
     });
-    let expected = ExpandError::LoopMismatch {
-        first: "file:target/*".to_owned(),
-        other: "file:profile/*".to_owned(),
+    let expected = ExpandError::IndexMismatch {
+        index: index('i'),
+        first: "%i{file:target/*}".to_owned(),
+        other: "%i{file:profile/*}".to_owned(),
     };
     assert_eq!(
         expand_error(
             mismatched,
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Loop)
+            &["%i{file:target/*}", "%i{file:profile/*}"],
+            None
         ),
         expected
     );
@@ -363,27 +382,19 @@ fn loop_rejects_axes_that_capture_different_keys() {
         "profile": {"zz": "dev", "aa": "release", "mm": "extra"}
     });
     assert_eq!(
-        expand_error(
-            longer,
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Loop)
-        ),
+        expand_error(longer, &["%i{file:target/*}", "%i{file:profile/*}"], None),
         expected
     );
 
     let arrays = json!({"target": ["wasm", "gnu"], "profile": ["dev", "release", "extra"]});
     assert_eq!(
-        expand_error(
-            arrays,
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Loop)
-        ),
+        expand_error(arrays, &["%i{file:target/*}", "%i{file:profile/*}"], None),
         expected
     );
 }
 
 #[test]
-fn loop_rejects_mixing_an_object_with_an_array_in_either_order() {
+fn a_shared_index_rejects_an_object_with_an_array_in_either_order() {
     let value = json!({
         "target": {"zz": "wasm", "aa": "gnu"},
         "profile": ["dev", "release"]
@@ -392,50 +403,44 @@ fn loop_rejects_mixing_an_object_with_an_array_in_either_order() {
     assert_eq!(
         expand_error(
             value.clone(),
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Loop)
+            &["%i{file:target/*}", "%i{file:profile/*}"],
+            None
         ),
-        ExpandError::LoopMismatch {
-            first: "file:target/*".to_owned(),
-            other: "file:profile/*".to_owned(),
+        ExpandError::IndexMismatch {
+            index: index('i'),
+            first: "%i{file:target/*}".to_owned(),
+            other: "%i{file:profile/*}".to_owned(),
         }
     );
     assert_eq!(
-        expand_error(
-            value,
-            &["%{file:profile/*}", "%{file:target/*}"],
-            Some(Strategy::Loop)
-        ),
-        ExpandError::LoopMismatch {
-            first: "file:profile/*".to_owned(),
-            other: "file:target/*".to_owned(),
+        expand_error(value, &["%i{file:profile/*}", "%i{file:target/*}"], None),
+        ExpandError::IndexMismatch {
+            index: index('i'),
+            first: "%i{file:profile/*}".to_owned(),
+            other: "%i{file:target/*}".to_owned(),
         }
     );
 }
 
 #[test]
-fn loop_pairs_segment_granular_captures() {
+fn a_shared_index_pairs_segment_granular_captures() {
     let value =
         json!({"out": {"lib-a": "liba", "bin-a": "bina", "lib-b": "libb", "bin-b": "binb"}});
 
     assert_eq!(
         expand_error(
             value.clone(),
-            &["%{file:out/lib-*}", "%{file:out/bin-*}"],
-            Some(Strategy::Loop)
+            &["%i{file:out/lib-*}", "%i{file:out/bin-*}"],
+            None
         ),
-        ExpandError::LoopMismatch {
-            first: "file:out/lib-*".to_owned(),
-            other: "file:out/bin-*".to_owned(),
+        ExpandError::IndexMismatch {
+            index: index('i'),
+            first: "%i{file:out/lib-*}".to_owned(),
+            other: "%i{file:out/bin-*}".to_owned(),
         }
     );
     assert_eq!(
-        argv(
-            value,
-            &["%{file:out/lib-*}", "%{file:out/bin-*}"],
-            Some(Strategy::Matrix)
-        )
-        .unwrap(),
+        argv(value, &["%i{file:out/lib-*}", "%j{file:out/bin-*}"], None).unwrap(),
         lines(&[
             &["liba", "bina"],
             &["liba", "binb"],
@@ -446,7 +451,7 @@ fn loop_pairs_segment_granular_captures() {
 }
 
 #[test]
-fn a_loop_of_three_axes_pairs_by_key() {
+fn three_axes_with_one_index_pair_by_key() {
     let value = json!({
         "a": {"x": "a1", "y": "a2"},
         "b": {"y": "b2", "x": "b1"},
@@ -455,8 +460,8 @@ fn a_loop_of_three_axes_pairs_by_key() {
     assert_eq!(
         argv(
             value,
-            &["%{file:a/*}", "%{file:b/*}", "%{file:c/*}"],
-            Some(Strategy::Loop)
+            &["%i{file:a/*}", "%i{file:b/*}", "%i{file:c/*}"],
+            None
         )
         .unwrap(),
         lines(&[&["a1", "b1", "c1"], &["a2", "b2", "c2"]])
@@ -464,46 +469,43 @@ fn a_loop_of_three_axes_pairs_by_key() {
 }
 
 #[test]
-fn matrix_rejects_a_product_that_does_not_fit() {
-    let width = usize::BITS as usize;
+fn crossing_rejects_a_product_that_does_not_fit() {
+    // 17 indices of 16 values: 2^68 commands.
+    let letters: Vec<char> = ('a'..='q').collect();
     let mut object = serde_json::Map::new();
-    let mut words = Vec::with_capacity(width);
-    let mut patterns = Vec::with_capacity(width);
-    for index in 0..width {
-        let key = format!("k{index}");
-        patterns.push(format!("file:{key}/*"));
-        words.push(format!("%{{file:{key}/*}}"));
-        object.insert(key, json!(["x", "y"]));
+    let mut words = Vec::with_capacity(letters.len());
+    for letter in &letters {
+        words.push(format!("%{letter}{{file:{letter}/*}}"));
+        object.insert(letter.to_string(), many(16));
     }
     let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
 
-    assert_eq!(
-        expand_error(
-            serde_json::Value::Object(object),
-            &word_refs,
-            Some(Strategy::Matrix)
-        ),
-        ExpandError::MatrixTooLarge { patterns }
+    let error = expand_error(serde_json::Value::Object(object), &word_refs, None);
+    let ExpandError::TooLarge { indices } = &error else {
+        panic!("expected TooLarge, got {error:?}");
+    };
+    let named: Vec<char> = indices.iter().map(|index| index.as_char()).collect();
+    assert_eq!(named, letters);
+    assert!(
+        error
+            .to_string()
+            .starts_with("the product of indices `a`, `b`, `c`")
     );
 }
 
 #[test]
-fn matrix_rejects_a_product_that_fits_usize_but_not_memory() {
+fn crossing_rejects_a_product_that_fits_usize_but_not_memory() {
     let mut value = serde_json::Map::new();
     let mut words = Vec::new();
-    for axis in 0..9 {
-        value.insert(format!("a{axis}"), many(100));
-        words.push(format!("%{{file:a{axis}/*}}"));
+    for letter in 'a'..='i' {
+        value.insert(format!("a{letter}"), many(100));
+        words.push(format!("%{letter}{{file:a{letter}/*}}"));
     }
     let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
 
     assert!(matches!(
-        expand_error(
-            serde_json::Value::Object(value),
-            &word_refs,
-            Some(Strategy::Matrix)
-        ),
-        ExpandError::MatrixTooLarge { .. }
+        expand_error(serde_json::Value::Object(value), &word_refs, None),
+        ExpandError::TooLarge { .. }
     ));
 }
 
@@ -562,18 +564,13 @@ fn a_globstar_spans_levels_and_each_value_appears_once() {
 }
 
 #[test]
-fn a_globstar_loops_by_spanned_segments() {
+fn a_globstar_pairs_by_spanned_segments() {
     let value = json!({
         "a": {"t": "ta", "p": "pa"},
         "b": {"n": {"t": "tb", "p": "pb"}}
     });
     assert_eq!(
-        argv(
-            value,
-            &["%{file:**/t}", "%{file:**/p}"],
-            Some(Strategy::Loop)
-        )
-        .unwrap(),
+        argv(value, &["%i{file:**/t}", "%i{file:**/p}"], None).unwrap(),
         lines(&[&["ta", "pa"], &["tb", "pb"]])
     );
 }
@@ -715,18 +712,13 @@ fn a_globstar_capture_is_the_spanned_path() {
         commands(value.clone(), &["%{file:**/t}"]),
         lines(&[&["ta"], &["tax"], &["tb"]])
     );
-    // Loop pairs by the spanned path, so `a/x` only pairs with `a/x`.
+    // A shared index pairs by the spanned path, so `a/x` only pairs with `a/x`.
     let value = json!({
         "a": {"t": "ta", "p": "pa"},
         "b": {"n": {"p": "pb", "t": "tb"}}
     });
     assert_eq!(
-        argv(
-            value,
-            &["%{file:**/t}", "%{file:**/p}"],
-            Some(Strategy::Loop)
-        )
-        .unwrap(),
+        argv(value, &["%i{file:**/t}", "%i{file:**/p}"], None).unwrap(),
         lines(&[&["ta", "pa"], &["tb", "pb"]])
     );
 }
@@ -771,13 +763,22 @@ fn key_and_value_selectors_share_an_axis_in_file_order() {
         lines(&[&["musl=arm", "arm"], &["gnu=x86", "x86"]])
     );
 
-    let words = [builds[0], builds[1], "%{file:profiles/*}"];
+    let paired = [
+        "%i{file:builds/*/target|key}=%i{file:builds/*/target}",
+        "%i{file:builds/*/target}",
+        "%i{file:profiles/*}",
+    ];
     assert_eq!(
-        argv(value.clone(), &words, Some(Strategy::Loop)).unwrap(),
+        commands(value.clone(), &paired),
         lines(&[&["musl=arm", "arm", "release"], &["gnu=x86", "x86", "dev"]])
     );
+    let crossed = [
+        "%i{file:builds/*/target|key}=%i{file:builds/*/target}",
+        "%i{file:builds/*/target}",
+        "%j{file:profiles/*}",
+    ];
     assert_eq!(
-        argv(value, &words, Some(Strategy::Matrix)).unwrap(),
+        commands(value, &crossed),
         lines(&[
             &["musl=arm", "arm", "dev"],
             &["musl=arm", "arm", "release"],
@@ -905,12 +906,8 @@ fn key_alternations_follow_file_order() {
 fn key_selectors_do_not_form_their_own_axis() {
     let value = json!({"a": {"x": "1", "y": "2"}, "b": {"x": "3", "z": "4"}});
     assert!(matches!(
-        expand_error(
-            value,
-            &["%{file:a/*|key}", "%{file:b/*}"],
-            Some(Strategy::Loop)
-        ),
-        ExpandError::LoopMismatch { .. }
+        expand_error(value, &["%i{file:a/*|key}", "%i{file:b/*}"], None),
+        ExpandError::IndexMismatch { .. }
     ));
 }
 
@@ -925,16 +922,16 @@ fn keys_with_dots_and_spaces_are_one_argument() {
 #[test]
 fn patterns_with_the_same_segments_share_one_slot() {
     let document = json!({"a": {"x": "1", "y": "2"}});
-    let words = ["echo", "%{file:a/*}", r"%{file:\a/*}"];
     let expected = lines(&[&["echo", "1", "1"], &["echo", "2", "2"]]);
 
-    assert_eq!(commands(document.clone(), &words), expected);
-    for strategy in [Strategy::Loop, Strategy::Matrix] {
-        assert_eq!(
-            argv(document.clone(), &words, Some(strategy)).unwrap(),
-            expected
-        );
-    }
+    assert_eq!(
+        commands(document.clone(), &["echo", "%{file:a/*}", r"%{file:\a/*}"]),
+        expected
+    );
+    assert_eq!(
+        commands(document, &["echo", "%i{file:a/*}", r"%i{file:\a/*}"]),
+        expected
+    );
 }
 
 #[test]
@@ -953,15 +950,10 @@ fn an_escaped_star_selects_the_key_named_star_and_is_its_own_slot() {
 }
 
 #[test]
-fn loop_pairs_an_array_with_an_object_keyed_by_the_same_indices() {
+fn a_shared_index_pairs_an_array_with_an_object_keyed_by_the_same_indices() {
     let value = json!({"target": {"1": "b", "0": "a"}, "profile": ["dev", "release"]});
     assert_eq!(
-        argv(
-            value,
-            &["%{file:target/*}", "%{file:profile/*}"],
-            Some(Strategy::Loop)
-        )
-        .unwrap(),
+        argv(value, &["%i{file:target/*}", "%i{file:profile/*}"], None).unwrap(),
         lines(&[&["b", "release"], &["a", "dev"]])
     );
 }
@@ -973,12 +965,7 @@ fn a_zero_level_globstar_and_an_empty_key_are_different_captures() {
         "b": {"t": 3, "": {"t": 4}}
     });
     assert_eq!(
-        argv(
-            value,
-            &["%{file:a/**/t}", "%{file:b/**/t}"],
-            Some(Strategy::Loop)
-        )
-        .unwrap(),
+        argv(value, &["%i{file:a/**/t}", "%i{file:b/**/t}"], None).unwrap(),
         lines(&[&["1", "3"], &["2", "4"]])
     );
 }
@@ -1016,10 +1003,10 @@ fn patterns_too_large_to_match_together_are_an_expand_error() {
     assert!(patterns[0].starts_with("file:k0/[!a]"));
 }
 
-fn without_file(words: &[&str], strategy: Option<Strategy>) -> Result<Vec<Vec<String>>, Error> {
+fn without_file(words: &[&str], order: Option<&Order>) -> Result<Vec<Vec<String>>, Error> {
     let template = Template::parse(words).unwrap();
     Expander::new(&template)
-        .strategy(strategy)
+        .order(order)
         .expand()
         .map(|commands| {
             commands
@@ -1056,7 +1043,7 @@ fn equal_inline_lists_share_an_axis() {
     );
     assert!(matches!(
         without_file(&["%{a,b}", "%{b,a}"], None),
-        Err(Error::Expand(ExpandError::StrategyRequired { .. }))
+        Err(Error::Expand(ExpandError::IndexRequired { .. }))
     ));
 }
 
@@ -1073,7 +1060,7 @@ fn an_inline_list_expands_like_shell_braces() {
 }
 
 #[test]
-fn loop_pairs_file_axes_by_key_and_lists_by_position() {
+fn a_shared_index_pairs_file_axes_by_key_and_lists_by_position() {
     let value = json!({
         "a": {"linux": "a-linux", "mac": "a-mac"},
         "b": {"mac": "b-mac", "linux": "b-linux"}
@@ -1081,33 +1068,199 @@ fn loop_pairs_file_axes_by_key_and_lists_by_position() {
     assert_eq!(
         argv(
             value.clone(),
-            &["%{fast,slow}", "%{file:a/*}", "%{file:b/*}"],
-            Some(Strategy::Loop)
+            &["%i{fast,slow}", "%i{file:a/*}", "%i{file:b/*}"],
+            None
         )
         .unwrap(),
         lines(&[&["fast", "a-linux", "b-linux"], &["slow", "a-mac", "b-mac"]])
     );
     assert_eq!(
-        expand_error(
-            value,
-            &["%{fast,slow,extra}", "%{file:a/*}"],
-            Some(Strategy::Loop)
-        ),
-        ExpandError::LoopMismatch {
-            first: "file:a/*".to_owned(),
-            other: "fast,slow,extra".to_owned(),
+        expand_error(value, &["%i{fast,slow,extra}", "%i{file:a/*}"], None),
+        ExpandError::IndexMismatch {
+            index: index('i'),
+            first: "%i{file:a/*}".to_owned(),
+            other: "%i{fast,slow,extra}".to_owned(),
         }
     );
 }
 
 #[test]
-fn loop_pairs_lists_by_position_without_a_file_axis() {
+fn a_shared_index_pairs_lists_by_position_without_a_file_axis() {
     assert_eq!(
-        without_file(&["%{a,b}", "%{x,y}"], Some(Strategy::Loop)).unwrap(),
+        without_file(&["%i{a,b}", "%i{x,y}"], None).unwrap(),
         lines(&[&["a", "x"], &["b", "y"]])
     );
     assert_eq!(
-        without_file(&["%{a,b}", "%{x,y}"], Some(Strategy::Matrix)).unwrap(),
+        without_file(&["%i{a,b}", "%j{x,y}"], None).unwrap(),
         lines(&[&["a", "x"], &["a", "y"], &["b", "x"], &["b", "y"]])
+    );
+}
+
+fn ordered(words: &[&str], order: &str) -> Result<Vec<Vec<String>>, Error> {
+    without_file(words, Some(&order.parse().unwrap()))
+}
+
+#[test]
+fn a_shared_index_pairs_and_different_indices_cross() {
+    assert_eq!(
+        without_file(&["%i{a,b}", "%j{x,y}", "%i{1,2}"], None).unwrap(),
+        lines(&[
+            &["a", "x", "1"],
+            &["a", "y", "1"],
+            &["b", "x", "2"],
+            &["b", "y", "2"],
+        ])
+    );
+}
+
+#[test]
+fn equal_values_under_different_indices_cross() {
+    assert_eq!(
+        without_file(&["%i{a,b}", "%j{a,b}"], None).unwrap(),
+        lines(&[&["a", "a"], &["a", "b"], &["b", "a"], &["b", "b"]])
+    );
+}
+
+#[test]
+fn an_order_names_the_outermost_index_first() {
+    let words = ["%i{Hi,Hello}", "%j{World,Brazil}"];
+    let default = lines(&[
+        &["Hi", "World"],
+        &["Hi", "Brazil"],
+        &["Hello", "World"],
+        &["Hello", "Brazil"],
+    ]);
+    assert_eq!(without_file(&words, None).unwrap(), default);
+    assert_eq!(ordered(&words, "ij").unwrap(), default);
+    assert_eq!(
+        ordered(&words, "ji").unwrap(),
+        lines(&[
+            &["Hi", "World"],
+            &["Hello", "World"],
+            &["Hi", "Brazil"],
+            &["Hello", "Brazil"],
+        ])
+    );
+}
+
+#[test]
+fn an_order_keeps_each_index_paired() {
+    let value = json!({"t": {"x": "tx", "y": "ty"}, "p": {"y": "py", "x": "px"}});
+    let template = Template::parse(["%i{file:t/*}", "%j{1,2}", "%i{file:p/*}"]).unwrap();
+    let order: Order = "ji".parse().unwrap();
+    let rows: Vec<Vec<String>> = Expander::new(&template)
+        .source(&value)
+        .order(&order)
+        .expand()
+        .unwrap()
+        .iter()
+        .map(|row| row.words().to_vec())
+        .collect();
+    assert_eq!(
+        rows,
+        lines(&[
+            &["tx", "1", "px"],
+            &["ty", "1", "py"],
+            &["tx", "2", "px"],
+            &["ty", "2", "py"],
+        ])
+    );
+}
+
+#[test]
+fn an_order_must_name_exactly_the_template_indices() {
+    let words = ["%i{a,b}", "%j{x,y}"];
+    let missing = ordered(&words, "j").unwrap_err();
+    assert!(matches!(
+        &missing,
+        Error::Expand(ExpandError::OrderMismatch { order, indices })
+            if order.to_string() == "j" && *indices == [index('i'), index('j')]
+    ));
+    assert_eq!(
+        missing.to_string(),
+        "the order `j` must name each of the template's indices `ij` once"
+    );
+    assert!(matches!(
+        ordered(&words, "ijk"),
+        Err(Error::Expand(ExpandError::OrderMismatch { .. }))
+    ));
+    assert!(matches!(
+        ordered(&words, "ik"),
+        Err(Error::Expand(ExpandError::OrderMismatch { .. }))
+    ));
+}
+
+#[test]
+fn an_order_is_checked_even_when_nothing_varies_together() {
+    // `k` labels only a constant, yet it is one of the template's indices.
+    assert!(matches!(
+        ordered(&["%i{a,b}", "%k{file:x}"], "i"),
+        Err(Error::Expand(ExpandError::OrderMismatch { .. }))
+    ));
+    assert_eq!(
+        ordered(&["%i{a,b}"], "i").unwrap(),
+        lines(&[&["a"], &["b"]])
+    );
+    assert_eq!(
+        ordered(&["echo"], "i").unwrap_err().to_string(),
+        "the order `i` names indices, but the template has none"
+    );
+}
+
+#[test]
+fn an_index_that_labels_only_constants_adds_no_axis() {
+    let value = json!({"one": {"x": "1"}, "many": ["a", "b"]});
+    assert_eq!(
+        argv(
+            value,
+            &["%i{file:one/*}", "%j{file:many/*}", "%{c,d}"],
+            None
+        )
+        .unwrap_err()
+        .to_string(),
+        "two or more varying placeholders need an index, as in `%i{...}` and `%j{...}`: `%{c,d}`"
+    );
+    let value = json!({"one": {"x": "1"}, "many": ["a", "b"]});
+    assert_eq!(
+        argv(
+            value,
+            &["%i{file:one/*}", "%j{file:many/*}"],
+            Some(&"ji".parse().unwrap())
+        )
+        .unwrap(),
+        lines(&[&["1", "a"], &["1", "b"]])
+    );
+}
+
+#[test]
+fn a_shared_index_rejects_lists_of_different_lengths() {
+    let error = without_file(&["%i{a,b}", "%i{x,y,z}"], None).unwrap_err();
+    assert!(matches!(
+        &error,
+        Error::Expand(ExpandError::IndexMismatch { index: i, first, other })
+            if *i == index('i') && first == "%i{a,b}" && other == "%i{x,y,z}"
+    ));
+    assert_eq!(
+        error.to_string(),
+        "index `i` cannot pair `%i{a,b}` and `%i{x,y,z}`: they do not match the same keys or indices"
+    );
+}
+
+#[test]
+fn a_key_selector_takes_an_index() {
+    let value = json!({"builds": {"musl": "arm", "gnu": "x86"}});
+    assert_eq!(
+        argv(
+            value,
+            &["%i{file:builds/*|key}", "%j{-O0,-O2}"],
+            Some(&"ji".parse().unwrap())
+        )
+        .unwrap(),
+        lines(&[
+            &["musl", "-O0"],
+            &["gnu", "-O0"],
+            &["musl", "-O2"],
+            &["gnu", "-O2"]
+        ])
     );
 }

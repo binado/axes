@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::index::{Index, Order};
 use crate::pattern::PatternErrorKind;
 
 /// A loading, template, lookup, or expansion failure.
@@ -257,26 +258,41 @@ fn lookup_message(pattern: &str, location: &Location, kind: &LookupErrorKind) ->
     message
 }
 
-/// Varying patterns could not be combined.
+/// Varying placeholders could not be combined.
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
 #[non_exhaustive]
 pub enum ExpandError {
-    /// Two or more varying patterns were given no strategy.
-    #[error("{}", strategy_required(patterns))]
-    StrategyRequired {
-        /// Patterns, in template order.
-        patterns: Vec<String>,
+    /// Two or more placeholders vary, and some of them have no index.
+    #[error(
+        "two or more varying placeholders need an index, as in `%i{{...}}` and `%j{{...}}`: {}",
+        placeholder_list(placeholders)
+    )]
+    IndexRequired {
+        /// The varying placeholders without an index, as written, in template order.
+        placeholders: Vec<String>,
     },
 
-    /// `loop` was asked to pair axes that do not match the same captures.
+    /// Placeholders that share an index do not match the same captures, or
+    /// inline lists that share one differ in length.
     #[error(
-        "`loop` cannot pair `{first}` and `{other}`: they do not match the same keys or indices"
+        "index `{index}` cannot pair `{first}` and `{other}`: they do not match the same keys or indices"
     )]
-    LoopMismatch {
-        /// The first axis, which sets the row order.
+    IndexMismatch {
+        /// The shared index.
+        index: Index,
+        /// The placeholder that sets the index's order, as written.
         first: String,
-        /// The axis whose captures differ.
+        /// The placeholder whose captures differ, as written.
         other: String,
+    },
+
+    /// The order does not name exactly the template's indices.
+    #[error("{}", order_mismatch(order, indices))]
+    OrderMismatch {
+        /// The order that was given.
+        order: Order,
+        /// The template's indices, in order of first appearance.
+        indices: Vec<Index>,
     },
 
     /// The patterns are too large to compile into one matcher. The message
@@ -294,25 +310,52 @@ pub enum ExpandError {
         pattern: String,
     },
 
-    /// The expansion count of a `matrix` does not fit in memory.
-    #[error("`matrix` of {} is too large to expand", pattern_list(patterns))]
-    MatrixTooLarge {
-        /// Patterns, in template order.
-        patterns: Vec<String>,
+    /// The product of the crossed indices does not fit in memory.
+    #[error(
+        "the product of indices {} is too large to expand",
+        index_list(indices)
+    )]
+    TooLarge {
+        /// The crossed indices, outermost first.
+        indices: Vec<Index>,
     },
 }
 
-fn strategy_required(patterns: &[String]) -> String {
-    format!(
-        "two or more varying placeholders require `-s loop` or `-s matrix`: {}",
-        pattern_list(patterns)
-    )
+/// Text that does not name an [`Order`] of indices.
+#[derive(Clone, Debug, Eq, PartialEq, Error)]
+#[non_exhaustive]
+pub enum OrderError {
+    /// No index was given.
+    #[error("an order needs at least one index, as in `ij`")]
+    Empty,
+    /// A character other than `a` to `z`.
+    #[error("`{0}` is not an index: an index is one letter from `a` to `z`")]
+    NotAnIndex(char),
+    /// An index given twice.
+    #[error("index `{0}` is given more than once")]
+    Repeated(Index),
 }
 
-fn pattern_list(patterns: &[String]) -> String {
-    patterns
+fn order_mismatch(order: &Order, indices: &[Index]) -> String {
+    if indices.is_empty() {
+        return format!("the order `{order}` names indices, but the template has none");
+    }
+    let indices: String = indices.iter().map(ToString::to_string).collect();
+    format!("the order `{order}` must name each of the template's indices `{indices}` once")
+}
+
+fn index_list(indices: &[Index]) -> String {
+    indices
         .iter()
-        .map(|pattern| format!("`%{{{pattern}}}`"))
+        .map(|index| format!("`{index}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn placeholder_list(placeholders: &[String]) -> String {
+    placeholders
+        .iter()
+        .map(|placeholder| format!("`{placeholder}`"))
         .collect::<Vec<_>>()
         .join(", ")
 }

@@ -10,40 +10,29 @@ use serde_json::Value;
 
 use crate::error::{Error, ExpandError};
 use crate::expansion::Expansion;
+use crate::index::{Index, Order};
 use crate::lookup::{Match, Matcher, Named};
 use crate::template::{Part, Placeholder, Selector, Template, Values};
-
-/// How two or more varying patterns are combined.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Strategy {
-    /// Pair patterns that match the same keys or indices.
-    Loop,
-    /// Cross the match lists. The last pattern varies fastest.
-    Matrix,
-}
 
 /// Expands a [`Template`] into one [`Expansion`] per combination.
 ///
 /// A placeholder with two or more values is a varying axis; one value is a
 /// constant. Zero or one axis produce the expansions directly. With two or more,
-/// the [strategy](Expander::strategy) selects [`Strategy::Loop`] or
-/// [`Strategy::Matrix`]. A strategy set with fewer axes does not change the
-/// result. Under [`Strategy::Loop`], the first varying `file:` pattern sets the
-/// row order, other patterns pair with it by captured keys, and inline lists
-/// pair by position.
+/// every axis needs an [`Index`]. Axes with the same index vary together: the
+/// first `file:` pattern sets the index's order, other patterns pair with it by
+/// captured keys, and inline lists pair by position. Different indices are
+/// crossed in order of first appearance, or in the [order](Expander::order)
+/// given, the last varying fastest.
 ///
 /// # Examples
 ///
 /// ```
 /// use serde_json::json;
-/// use axes_template::{Expander, Strategy, Template};
+/// use axes_template::{Expander, Template};
 ///
 /// let value = json!({"target": {"zz": "wasm32", "aa": "x86_64"}});
-/// let template = Template::parse(["cargo", "%{build,test}", "--target", "%{file:target/*}"])?;
-/// let expansions = Expander::new(&template)
-///     .source(&value)
-///     .strategy(Strategy::Matrix)
-///     .expand()?;
+/// let template = Template::parse(["cargo", "%i{build,test}", "--target", "%j{file:target/*}"])?;
+/// let expansions = Expander::new(&template).source(&value).expand()?;
 ///
 /// assert_eq!(expansions[0].words(), ["cargo", "build", "--target", "wasm32"]);
 /// assert_eq!(expansions[3].words(), ["cargo", "test", "--target", "x86_64"]);
@@ -53,17 +42,18 @@ pub enum Strategy {
 pub struct Expander<'a> {
     template: &'a Template,
     source: Option<&'a Value>,
-    strategy: Option<Strategy>,
+    order: Option<&'a Order>,
 }
 
 impl<'a> Expander<'a> {
-    /// Starts an expansion of `template` with no source and no strategy.
+    /// Starts an expansion of `template` with no source, its indices in order
+    /// of first appearance.
     #[must_use]
     pub fn new(template: &'a Template) -> Self {
         Self {
             template,
             source: None,
-            strategy: None,
+            order: None,
         }
     }
 
@@ -74,10 +64,11 @@ impl<'a> Expander<'a> {
         self
     }
 
-    /// Sets how two or more varying placeholders combine.
+    /// Sets the order the indices are crossed in, outermost first. It must name
+    /// every index of the template once.
     #[must_use]
-    pub fn strategy(mut self, strategy: impl Into<Option<Strategy>>) -> Self {
-        self.strategy = strategy.into();
+    pub fn order(mut self, order: impl Into<Option<&'a Order>>) -> Self {
+        self.order = order.into();
         self
     }
 
@@ -88,18 +79,20 @@ impl<'a> Expander<'a> {
     /// Returns a lookup error when a placeholder matches nothing or matches
     /// something that is not a scalar or has a separator in a key, and an
     /// [`ExpandError`] when a `file:` placeholder has no source, the patterns
-    /// are too large to match together, several varying placeholders cannot be
-    /// combined, or there are too many expansions to hold in memory.
+    /// are too large to match together, the order does not name the
+    /// template's indices, several varying placeholders lack an index or cannot
+    /// be paired, or there are too many expansions to hold in memory.
     pub fn expand(self) -> Result<Vec<Expansion>, Error> {
-        expand(self.source, self.template, self.strategy)
+        expand(self.source, self.template, self.order)
     }
 }
 
 fn expand(
     value: Option<&Value>,
     template: &Template,
-    strategy: Option<Strategy>,
+    order: Option<&Order>,
 ) -> Result<Vec<Expansion>, Error> {
+    let order = resolve_order(template, order)?;
     let placeholders = template.placeholders();
     let mut found: Vec<Vec<Match>> = vec![Vec::new(); placeholders.len()];
     let mut slots = Vec::new();
@@ -119,7 +112,7 @@ fn expand(
                 slots.push(slot);
                 named.push(Named {
                     pattern,
-                    written: placeholder.to_string(),
+                    written: placeholder.written().to_owned(),
                 });
             }
         }
@@ -146,7 +139,7 @@ fn expand(
             matches,
         })
         .collect();
-    let rows = combine(&slots, strategy)?;
+    let rows = combine(&slots, &order)?;
     Ok(rows
         .iter()
         .map(|row| render(template, &slots, row))
@@ -170,7 +163,23 @@ impl Slot<'_> {
 /// uses its only match.
 type Row = Vec<(usize, usize)>;
 
-fn combine(slots: &[Slot], strategy: Option<Strategy>) -> Result<Vec<Row>, Error> {
+/// The indices to cross, outermost first.
+fn resolve_order(template: &Template, order: Option<&Order>) -> Result<Vec<Index>, ExpandError> {
+    let indices = template.indices();
+    let Some(order) = order else {
+        return Ok(indices);
+    };
+    let given = order.indices();
+    if given.len() != indices.len() || !given.iter().all(|index| indices.contains(index)) {
+        return Err(ExpandError::OrderMismatch {
+            order: order.clone(),
+            indices,
+        });
+    }
+    Ok(given.to_vec())
+}
+
+fn combine(slots: &[Slot], order: &[Index]) -> Result<Vec<Row>, ExpandError> {
     let axes: Vec<(usize, &Slot)> = slots
         .iter()
         .enumerate()
@@ -182,24 +191,34 @@ fn combine(slots: &[Slot], strategy: Option<Strategy>) -> Result<Vec<Row>, Error
         [(slot, axis)] => Ok((0..axis.matches.len())
             .map(|index| vec![(*slot, index)])
             .collect()),
-        _ => match strategy {
-            None => Err(ExpandError::StrategyRequired {
-                patterns: patterns(&axes),
+        _ => {
+            let unlabelled: Vec<String> = axes
+                .iter()
+                .filter(|(_, axis)| axis.placeholder.index.is_none())
+                .map(|(_, axis)| axis.placeholder.to_string())
+                .collect();
+            if !unlabelled.is_empty() {
+                return Err(ExpandError::IndexRequired {
+                    placeholders: unlabelled,
+                });
             }
-            .into()),
-            Some(Strategy::Loop) => Ok(loop_axes(&axes)?),
-            Some(Strategy::Matrix) => Ok(matrix_axes(&axes)?),
-        },
+            let mut groups = Vec::with_capacity(order.len());
+            for &index in order {
+                let group: Vec<(usize, &Slot)> = axes
+                    .iter()
+                    .copied()
+                    .filter(|(_, axis)| axis.placeholder.index == Some(index))
+                    .collect();
+                if !group.is_empty() {
+                    groups.push((index, pair(index, &group)?));
+                }
+            }
+            cross(&groups)
+        }
     }
 }
 
-fn patterns(axes: &[(usize, &Slot)]) -> Vec<String> {
-    axes.iter()
-        .map(|(_, axis)| axis.placeholder.to_string())
-        .collect()
-}
-
-/// How one axis lines up with the lead axis under `loop`.
+/// How one axis lines up with the lead axis of its index.
 enum Pairing<'a> {
     /// By the captures of the lead's match.
     Captures(HashMap<&'a [Vec<String>], usize>),
@@ -207,12 +226,19 @@ enum Pairing<'a> {
     Position,
 }
 
-fn loop_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
+/// Pairs the axes that share `index`, in the order of the first `file:` axis,
+/// or else the first list.
+fn pair(index: Index, axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
     let lead = axes
         .iter()
         .position(|(_, axis)| !axis.is_list())
         .unwrap_or(0);
     let (lead_slot, first) = axes[lead];
+    let mismatch = |other: &Slot| ExpandError::IndexMismatch {
+        index,
+        first: first.placeholder.to_string(),
+        other: other.placeholder.to_string(),
+    };
     let mut others = Vec::with_capacity(axes.len() - 1);
     for (position, &(slot, axis)) in axes.iter().enumerate() {
         if position == lead {
@@ -220,7 +246,7 @@ fn loop_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
         }
         let pairing = if axis.is_list() {
             if axis.matches.len() != first.matches.len() {
-                return Err(mismatch(first, axis));
+                return Err(mismatch(axis));
             }
             Pairing::Position
         } else {
@@ -231,7 +257,7 @@ fn loop_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
                 .map(|(index, found)| (found.captures.as_slice(), index))
                 .collect();
             if by_captures.len() != first.matches.len() {
-                return Err(mismatch(first, axis));
+                return Err(mismatch(axis));
             }
             Pairing::Captures(by_captures)
         };
@@ -249,7 +275,7 @@ fn loop_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
                     Pairing::Position => index,
                     Pairing::Captures(by_captures) => *by_captures
                         .get(found.captures.as_slice())
-                        .ok_or_else(|| mismatch(first, axis))?,
+                        .ok_or_else(|| mismatch(axis))?,
                 };
                 row.push((*slot, paired));
             }
@@ -258,36 +284,33 @@ fn loop_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
         .collect()
 }
 
-fn mismatch(first: &Slot, other: &Slot) -> ExpandError {
-    ExpandError::LoopMismatch {
-        first: first.placeholder.to_string(),
-        other: other.placeholder.to_string(),
-    }
-}
-
-fn matrix_axes(axes: &[(usize, &Slot)]) -> Result<Vec<Row>, ExpandError> {
-    let too_large = || ExpandError::MatrixTooLarge {
-        patterns: patterns(axes),
+/// Crosses the rows of each index, the last index varying fastest.
+fn cross(groups: &[(Index, Vec<Row>)]) -> Result<Vec<Row>, ExpandError> {
+    let too_large = || ExpandError::TooLarge {
+        indices: groups.iter().map(|(index, _)| *index).collect(),
     };
-    let total = axes
+    let total = groups
         .iter()
-        .try_fold(1usize, |total, (_, axis)| {
-            total.checked_mul(axis.matches.len())
-        })
+        .try_fold(1usize, |total, (_, rows)| total.checked_mul(rows.len()))
         .ok_or_else(too_large)?;
-    let mut rows = Vec::new();
-    rows.try_reserve_exact(total).map_err(|_| too_large())?;
+    let mut crossed = Vec::new();
+    crossed.try_reserve_exact(total).map_err(|_| too_large())?;
 
+    let mut choices = vec![0; groups.len()];
     for mut n in 0..total {
-        let mut row = Row::with_capacity(axes.len());
-        for (slot, axis) in axes.iter().rev() {
-            let len = axis.matches.len();
-            row.push((*slot, n % len));
-            n /= len;
+        for ((_, rows), choice) in groups.iter().zip(&mut choices).rev() {
+            *choice = n % rows.len();
+            n /= rows.len();
         }
-        rows.push(row);
+        crossed.push(
+            groups
+                .iter()
+                .zip(&choices)
+                .flat_map(|((_, rows), &choice)| rows[choice].iter().copied())
+                .collect(),
+        );
     }
-    Ok(rows)
+    Ok(crossed)
 }
 
 fn render(template: &Template, slots: &[Slot], row: &Row) -> Expansion {
