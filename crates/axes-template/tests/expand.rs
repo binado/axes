@@ -1028,7 +1028,15 @@ fn an_inline_list_needs_no_file() {
 fn a_file_placeholder_without_a_file_is_an_error() {
     assert!(matches!(
         without_file(&["%{a,b}", "%{file:x}"], None),
-        Err(Error::Expand(ExpandError::MissingSource { pattern })) if pattern == "file:x"
+        Err(Error::Expand(ExpandError::MissingSource { placeholder })) if placeholder == "%{file:x}"
+    ));
+}
+
+#[test]
+fn a_missing_file_error_names_the_placeholder_with_its_index() {
+    assert!(matches!(
+        without_file(&["%i{a,b}", "%j{file:x}"], None),
+        Err(Error::Expand(ExpandError::MissingSource { placeholder })) if placeholder == "%j{file:x}"
     ));
 }
 

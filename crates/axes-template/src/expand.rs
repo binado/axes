@@ -119,8 +119,12 @@ fn expand(
     }
     if let Some(first) = named.first() {
         let Some(value) = value else {
+            let selecting = placeholders
+                .iter()
+                .find(|placeholder| matches!(placeholder.values, Values::Pattern(_)))
+                .map_or_else(|| first.written.clone(), ToString::to_string);
             return Err(ExpandError::MissingSource {
-                pattern: first.written.clone(),
+                placeholder: selecting,
             }
             .into());
         };

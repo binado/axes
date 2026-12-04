@@ -304,10 +304,10 @@ pub enum ExpandError {
     },
 
     /// A placeholder selects from the source, and none was given.
-    #[error("`%{{{pattern}}}` selects from the file, but no file was given: pass CONFIG")]
+    #[error("`{placeholder}` selects from the file, but no file was given: pass CONFIG")]
     MissingSource {
-        /// The first such placeholder, as written.
-        pattern: String,
+        /// The first such placeholder, as written, index included.
+        placeholder: String,
     },
 
     /// The product of the crossed indices does not fit in memory.
