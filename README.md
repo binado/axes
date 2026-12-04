@@ -22,19 +22,19 @@ wasm = "dev"
 gnu = "release"
 ```
 
-Print one command per target, or pair each target with the profile of the same name:
+Print one command per target, or pair each target with the profile of the same name by giving both the index `i`:
 
 ```console
 $ axes params.toml -- cargo build --target '%{file:target/*}'
 cargo build --target wasm32-unknown-unknown
 cargo build --target x86_64-unknown-linux-gnu
-$ axes params.toml -s loop -- cargo build --target '%{file:target/*}' --profile '%{file:profile/*}'
+$ axes params.toml -- cargo build --target '%i{file:target/*}' --profile '%i{file:profile/*}'
 cargo build --target wasm32-unknown-unknown --profile dev
 cargo build --target x86_64-unknown-linux-gnu --profile release
 ```
 
 ```text
-axes [CONFIG] [--json | --check] [-s loop|matrix] [-- TEMPLATE...]
+axes [CONFIG] [--json | --check] [-o INDICES] [-- TEMPLATE...]
 ```
 
 Run `axes --help` for the options. `--check` (`-c`) expands the template against the file and prints nothing, so only errors and the exit status remain.
@@ -123,13 +123,37 @@ A list needs two or more values, and `*`, `?` and `[` are errors, since there is
 
 `%%{` is a literal `%{`. Everything else outside a placeholder, braces and backslashes included, is literal, so JSON arguments need no escaping.
 
+## Indices
+
+A placeholder can carry an index, one ASCII letter from `a` to `z` between `%` and `{`: `%i{a,b}`, `%j{file:target/*}`, `%k{file:builds/*/target|key}`. Indices say how varying placeholders combine, as in index notation: placeholders with the same index are one axis and vary together, and different indices multiply.
+
+```console
+$ axes -- echo '%i{Hi,Hello}' '%j{World,Brazil}'
+echo Hi World
+echo Hi Brazil
+echo Hello World
+echo Hello Brazil
+$ axes -- echo '%i{Hi,Hello}' '%i{World,Brazil}'
+echo Hi World
+echo Hello Brazil
+$ axes -o ji -- echo '%i{Hi,Hello}' '%j{World,Brazil}'
+echo Hi World
+echo Hello World
+echo Hi Brazil
+echo Hello Brazil
+```
+
+- Placeholders with the same index pair by what their wildcard segments matched: the same keys or indices, and for `**` the same levels it spanned. An array and an object keyed `"0"`, `"1"`, … pair by index. `%i{file:out/lib-*}` and `%i{file:out/bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first `file:` placeholder of an index sets its order. Inline lists have no keys, so they pair by position with that order and must have the same length; with only lists, the first list sets the order.
+- Different indices are crossed, and matches are combined regardless of their captured keys or indices. Indices are ordered by first appearance in the template, and the last one varies fastest. `-o`/`--order` names the order instead, outermost first: `-o ji` makes `j` the outer index and `i` the fastest. It must list every index of the template exactly once.
+- An index is part of a placeholder's identity: `%i{a,b}` and `%j{a,b}` are two axes. Placeholders that are equal and share an index share one axis.
+- One varying placeholder needs no index. With two or more varying placeholders, every one of them needs an index. A placeholder that matches once is a constant and never needs one.
+- `%%i{` is a literal `%i{`. Only `%`, a lowercase letter and `{` open a placeholder, so `%I{` and `%1{` are literal text.
+
 ## Features
 
 - The file is data. Each template word stays one argument.
 - A pattern that matches once is repeated on every command. All placeholders with the same pattern share one axis. Patterns are the same when they compile to the same glob, so an escape that does not change the meaning is ignored: `%{file:a/*}` and `%{file:\a/*}` share one axis, but `%{file:a/\*}` (the key named `*`) does not. Different globs that happen to select the same keys, such as `{x,y}` and `{y,x}`, are different patterns.
-- One varying axis needs no flag and produces one command per match, in file order. Two or more require `-s loop` or `-s matrix`.
-- `loop` pairs axes by what their wildcard segments matched: the same keys or indices, and for `**` the same levels it spanned. An array and an object keyed `"0"`, `"1"`, … pair by index. `%{file:out/lib-*}` and `%{file:out/bin-*}` do not pair, because `lib-a` and `bin-a` are different keys. The first `file:` axis sets the row order. Inline lists have no keys, so they pair by position with that order and must have the same length; with only lists, the first list sets the order.
-- `matrix` crosses the axes in template order. The last axis varies fastest, and matches are combined regardless of their captured keys or indices.
+- One varying axis produces one command per match, in file order. Two or more combine by their [indices](#indices).
 - The first template word is the program. The first `--` ends axes's options; a later `--` is an ordinary template word.
 - Nothing is run. Printed output is shell-quoted, one line per command, in expansion order; an empty template prints one blank line. A value that cannot be written as shell syntax, such as one containing a NUL byte, is an error when printing shell lines, and nothing is printed; `--json` writes it escaped. Every line is rendered before any is written, so an error leaves stdout empty.
 - Errors and `--help` are colored when the stream is a terminal. Set `NO_COLOR` (or `CLICOLOR=0`) to turn the colors off; output that is piped or redirected is never colored.
@@ -140,9 +164,9 @@ A list needs two or more values, and `*`, `?` and `[` are errors, since there is
 - Numbers are parsed and then printed, so `version = 1.10` becomes `1.1`. Quote values whose spelling matters.
 - Paths that do not match are skipped. `%{file:items/*/name}` gives no command for an item without `name`, and a pattern fails only when it matches nothing. Null or a container at the end of a match is an error.
 - A key that contains `/` (or `\` on Windows) cannot be told apart from two keys, so a match whose path goes through one is an error. Such keys elsewhere in the file are fine.
-- `matrix` fails when the number of commands does not fit in a `usize` or in memory, instead of wrapping or yielding none.
+- Crossing indices fails when the product of their lengths does not fit in a `usize` or in memory, instead of wrapping or yielding none.
 - Patterns hundreds of kilobytes long can be too large for the glob matcher to compile; axes then stops with an error instead of matching.
-- Quoting is the caller's job. `*`, `?`, `[`, and `{a,b}` also mean something to the invoking shell, so single-quote a placeholder that contains them. Under zsh an unquoted `%{file:target/*}` stops with `no matches found`. Unquoted, bash and zsh turn `%{a,b}` into the two words `%a` and `%b`.
+- Quoting is the caller's job. `*`, `?`, `[`, and `{a,b}` also mean something to the invoking shell, so single-quote a placeholder that contains them. Under zsh an unquoted `%{file:target/*}` stops with `no matches found`. Unquoted, bash and zsh turn `%{a,b}` into the two words `%a` and `%b`, and `%i{a,b}` into `%ia` and `%ib`.
 - Printed output contains every selected value. Keep secrets out of it.
 
 ## Library
