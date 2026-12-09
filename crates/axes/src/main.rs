@@ -1,3 +1,5 @@
+//! Expand a command template over a TOML or JSON file, and inline lists, into commands.
+
 mod cli;
 mod error;
 mod render;

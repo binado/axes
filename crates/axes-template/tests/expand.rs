@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 use axes_template::error::{ExpandError, Found, LookupError, LookupErrorKind};
 use axes_template::{Error, Expander, Index, Order, Template};
 use serde_json::json;
