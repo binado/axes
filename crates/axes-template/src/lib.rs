@@ -3,7 +3,6 @@
 //! [`load_config`] reads the optional document. [`Template::parse`] reads the
 //! template from its words. [`Expander`] resolves placeholders and returns one
 //! [`Expansion`] per combination of values.
-#![warn(missing_docs)]
 
 /// Errors returned by loading and expansion.
 pub mod error;

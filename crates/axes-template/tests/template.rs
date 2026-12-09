@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 use axes_template::error::{OrderError, TemplateError, TemplateErrorKind};
 use axes_template::pattern::PatternErrorKind;
 use axes_template::{Expander, Index, Order, Template};

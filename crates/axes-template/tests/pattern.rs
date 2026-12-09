@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 use axes_template::pattern::{Pattern, PatternErrorKind};
 
 fn at(source: &str, offset: usize, kind: PatternErrorKind) {

@@ -1,3 +1,6 @@
+// `allow` has to come before `cfg`. With the feature off, `cfg` drops later
+// crate attributes, and workspace `missing_docs` still lints this test.
+#![allow(missing_docs)]
 #![cfg(feature = "load")]
 
 use std::fs;
