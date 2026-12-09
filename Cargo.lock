@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "axes"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axes-template",
  "clap",
@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "axes-template"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "globset",
  "serde_json",

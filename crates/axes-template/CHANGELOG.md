@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/binado/axes/compare/axes-template-v0.2.0...axes-template-v0.2.1) - 2026-12-09
+
+### Other
+
+- configure lints in the workspace manifest ([#4](https://github.com/binado/axes/pull/4))
+
 ## [0.2.0](https://github.com/binado/axes/compare/axes-template-v0.1.0...axes-template-v0.2.0) - 2026-12-04
 
 ### Added
